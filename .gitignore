@@ -1,0 +1,8 @@
+reliquary-docs.zip
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.venv/
+tests/stand.json
