@@ -1,0 +1,541 @@
+"""reliq in / out / list. See docs/SPEC-MVP.md for the steps each command takes and why."""
+import argparse
+import getpass
+import json
+import os
+import signal
+import sys
+from decimal import Decimal
+
+from . import __version__, config
+from .addr import AddressError, check_network_address, p2wsh_address
+from .btc import Node
+from .checks import (MAINNET_WARNING, Refusal, check_address_unused, check_asset_survives, check_can_build_spend,
+                     check_destination_not_a_used_lock, check_fee_rate, check_level, check_lock_file_unspent,
+                     check_network, check_reserve, check_resume_matches, check_spend_tx, extra_utxos, hops_left,
+                     spend_fee)
+from .ordx import Ord, asset_label, parse_asset
+from .pqsb import NETWORK as PQSB_NETWORK, Pqsb
+from .vault import MIN_PASSPHRASE, Home
+
+DEFAULT_RESERVE = 10_000
+DEFAULT_LEVEL = 80
+
+
+# ---------------------------------------------------------------- terminal
+def say(msg=""):
+    print(msg, flush=True)
+
+
+def warn(msg):
+    print("warning: " + msg, file=sys.stderr, flush=True)
+
+
+class IO:
+    """Prompts. A terminal gets getpass/input; piped stdin gives one line per answer (tests)."""
+
+    def __init__(self):
+        self.tty = sys.stdin.isatty()
+
+    def _line(self, prompt):
+        sys.stderr.write(prompt)
+        sys.stderr.flush()
+        line = sys.stdin.readline()
+        if line == "":
+            raise Refusal("no answer on stdin for: " + prompt.strip())
+        return line.rstrip("\r\n")
+
+    def secret(self, prompt):
+        return getpass.getpass(prompt) if self.tty else self._line(prompt)
+
+    def ask(self, prompt):
+        return input(prompt) if self.tty else self._line(prompt)
+
+
+def halt(point):
+    """Test hook: RELIQ_TEST_HALT=<point> kills this process with SIGKILL there (no finally blocks run)."""
+    if os.environ.get("RELIQ_TEST_HALT") == point:
+        sys.stdout.flush()
+        os.kill(os.getpid(), signal.SIGKILL)
+
+
+class Ctx:
+    def __init__(self, home, network, mainnet_ok):
+        check_network(network, mainnet_ok)
+        if network == "mainnet":
+            print(MAINNET_WARNING, file=sys.stderr, flush=True)
+        self.home = home
+        self.network = network
+        self.cfg = config.load(home.path, network)
+        self.node = Node(self.cfg)
+        self.node.check_chain()
+        self.ord = Ord(self.cfg)
+        self.io = IO()
+        self._pqsb = None
+
+    @property
+    def pqsb(self):
+        if self._pqsb is None:
+            self._pqsb = Pqsb(self.cfg)
+        return self._pqsb
+
+    def sync_ord(self):
+        self.ord.wait_synced(self.node.height())
+
+
+def pick_rate(arg, estimate, allow_slow, network):
+    if arg in (None, "auto"):
+        if estimate is None and network == "regtest":
+            warn("the regtest node has no fee estimate yet; using 1 sat/vB")
+            return 1.0
+        if estimate is None:
+            raise Refusal("the node has no next-block fee estimate; pass --fee-rate")
+        rate = max(estimate, 1.0)
+    else:
+        try:
+            rate = float(arg)
+        except ValueError:
+            raise Refusal(f"--fee-rate must be a number or auto, got {arg!r}") from None
+    check_fee_rate(rate, estimate, allow_slow)
+    if estimate is None and network != "regtest":
+        warn("the node has no fee estimate; using the rate you gave")
+    return rate
+
+
+# ---------------------------------------------------------------- lock creation (reliq in steps 2-7)
+def new_passphrase(io):
+    p1 = io.secret("New passphrase for this lock: ")
+    if len(p1) < MIN_PASSPHRASE:
+        raise Refusal(f"passphrase must be at least {MIN_PASSPHRASE} characters")
+    p2 = io.secret("Same passphrase again: ")
+    if p1 != p2:
+        raise Refusal("the passphrases differ")
+    return p1
+
+
+def make_lock(ctx, v, level):
+    """PQSB p2wsh new into a temp dir, encrypt, verify the backup. Marks the vault backed-up."""
+    passphrase = new_passphrase(ctx.io)
+    say(f"making a level {level} lock ...")
+    with ctx.home.plaintext_dir() as d:
+        lock_path = os.path.join(d, "lock.json")
+        address = ctx.pqsb.new_lock(lock_path, level, ctx.network)
+        halt("lock-plaintext")
+        with open(lock_path, "rb") as f:
+            plain = f.read()
+        back = v.store_lock(plain, passphrase)              # writes lock.enc, reads it back, compares bytes
+        doc = json.loads(back)
+        if doc.get("network") != PQSB_NETWORK[ctx.network]:
+            raise Refusal("the lock file is for another network")
+        if doc.get("spent_by"):
+            raise Refusal("a new lock file already records a spend")
+        if p2wsh_address(doc["script"], ctx.network) != address:
+            raise Refusal("the address derived from the decrypted lock file differs from PQSB's: backup not verified")
+    v.save(state="backed-up", address=address, level=level)
+    say(f"lock {address}: lock.enc written and verified (decrypted copy matches, address re-derived)")
+    return address
+
+
+def confirm_backup(ctx, v):
+    say(f"\nCopy {v.path('lock.enc')} to somewhere off this machine now.")
+    say("It is encrypted; you will need it and the passphrase to get the asset out. Lose either and it is gone.")
+    ans = ctx.io.ask("Type 'copied' when the copy is made: ")
+    if ans.strip().lower() != "copied":
+        raise Refusal(f"backup not confirmed, nothing was sent. Continue later with: reliq in --resume {v.id}")
+
+
+# ---------------------------------------------------------------- verification against ord
+def verify_asset_at(ordc, asset, outpoint, address, expect_offset=None):
+    """Rule 4: ord must show the asset in `outpoint` at `address`. Returns the inscription's offset (0 for runes)."""
+    if asset["kind"] == "inscription":
+        loc = ordc.inscription(asset["id"])
+        if not loc or loc["outpoint"] != outpoint or loc["address"] != address:
+            raise Refusal(f"ord does not show {asset['id']} in {outpoint} at {address}; it shows "
+                          f"{loc['outpoint'] + ' at ' + str(loc['address']) if loc else 'nothing'}")
+        if expect_offset is not None and loc["offset"] != expect_offset:
+            raise Refusal(f"ord shows the inscription at offset {loc['offset']}, expected {expect_offset}")
+        others = [i for i in ordc.output_inscriptions(outpoint) if i != asset["id"]]
+        if others:
+            warn(f"{outpoint} also holds {len(others)} other inscription(s); they move with it")
+        if ordc.output_runes(outpoint):
+            warn(f"{outpoint} also holds runes; they move with it")
+        return loc["offset"]
+    out = ordc.output(outpoint) or {}
+    if out.get("address") != address:
+        raise Refusal(f"ord shows {outpoint} at {out.get('address')}, expected {address}")
+    runes = ordc.output_runes(outpoint)
+    have = runes.get(asset["rune"])
+    if have != Decimal(asset["amount"]):
+        raise Refusal(f"ord shows {have or 0} {asset['rune']} in {outpoint}, expected {asset['amount']}")
+    if len(runes) > 1:
+        warn(f"{outpoint} also holds other runes; they move with it")
+    if out.get("inscriptions"):
+        warn(f"{outpoint} also holds inscriptions; they move with it")
+    return 0
+
+
+# ---------------------------------------------------------------- reliq in
+def cmd_in(args, home):
+    home.acquire()
+    if args.resume:
+        v = home.find(args.resume)
+        ctx = Ctx(home, v.network, args.mainnet_i_understand)
+        return resume_in(ctx, v, args)
+    ctx = Ctx(home, args.network, args.mainnet_i_understand)
+    if not args.asset:
+        raise Refusal("--asset is required (or --resume VAULT)")
+    asset = parse_asset(args.asset)
+    level = args.level or DEFAULT_LEVEL
+    check_level(level)
+    reserve = args.reserve
+    est = ctx.node.estimate_rate()
+    rate = pick_rate(args.fee_rate, est, args.allow_slow, ctx.network)
+    check_reserve(reserve, max(rate, est or 0))
+    ctx.sync_ord()
+    if not ctx.ord.wallet_has(asset):
+        raise Refusal(f"{asset_label(asset)} is not in the ord wallet")
+    v = ctx.home.new_vault(ctx.network, {"asset": asset, "reserve": reserve, "level": level,
+                                         "pqsb_commit": ctx.pqsb.version(), "reliq_version": __version__})
+    say(f"vault {v.id} ({ctx.network})")
+    make_lock(ctx, v, level)
+    return fund(ctx, v, rate)
+
+
+def resume_in(ctx, v, args):
+    state = v.meta["state"]
+    if state == "created":
+        raise Refusal(f"vault {v.id} never got a verified lock; it holds nothing. Start a new one with reliq in.")
+    if state == "backed-up":
+        est = ctx.node.estimate_rate()
+        rate = pick_rate(args.fee_rate, est, args.allow_slow, ctx.network)
+        check_reserve(v.meta["reserve"], max(rate, est or 0))
+        ctx.sync_ord()
+        if not ctx.ord.wallet_has(v.meta["asset"]):
+            raise Refusal(f"{asset_label(v.meta['asset'])} is not in the ord wallet")
+        return fund(ctx, v, rate)
+    if state == "funding":
+        if v.meta.get("funding_from"):
+            raise Refusal(f"vault {v.id} is funded by the spend of vault {v.meta['funding_from']}: "
+                          f"run reliq out {v.meta['funding_from']}")
+        return finish_funding(ctx, v)
+    raise Refusal(f"vault {v.id} is {state}; nothing to resume")
+
+
+def fund(ctx, v, rate):
+    m = v.meta
+    address, reserve = m["address"], m["reserve"]
+    confirm_backup(ctx, v)
+    say(f"\nlock address  {address}")
+    say(f"reserve       {reserve:,} sat (the lock output's value)")
+    say(f"hops          {hops_left(reserve, 0, rate)} lock-to-lock moves at {rate:g} sat/vB "
+        f"({spend_fee(rate):,} sat each)")
+    if v.meta.get("fund_txid"):
+        raise Refusal(f"vault {v.id} already records funding {m['fund_txid']}; a lock takes one deposit")
+    check_address_unused(address, ctx.node.scan_address(address))
+    v.save(state="funding", fund_rate=rate)
+    txid = ctx.ord.send(m["asset"], address, reserve, rate)
+    v.save(fund_txid=txid)
+    say(f"sent: {txid}")
+    return finish_funding(ctx, v)
+
+
+def finish_funding(ctx, v):
+    m = v.meta
+    address = m["address"]
+    txid = m.get("fund_txid")
+    if not txid:
+        utxos = ctx.node.scan_address(address)
+        if len(utxos) != 1:
+            raise Refusal(f"vault {v.id} was being funded but no funding txid was recorded and the address holds "
+                          f"{len(utxos)} confirmed output(s). Nothing is sent again. Check the ord wallet's history; "
+                          "if a send is unconfirmed, run this again after it confirms.")
+        txid = utxos[0]["txid"]
+        v.save(fund_txid=txid)
+    tx = ctx.node.wait_confirmed(txid, say)
+    outs = [o for o in tx["vout"] if o["scriptPubKey"].get("address") == address]
+    if len(outs) != 1:
+        raise Refusal(f"funding transaction {txid} pays the lock {len(outs)} times, expected once")
+    vout = outs[0]["n"]
+    value = round(outs[0]["value"] * 100_000_000)
+    outpoint = f"{txid}:{vout}"
+    v.write_file("fund.hex", (ctx.node.raw_tx(txid) + "\n").encode())
+    ctx.sync_ord()
+    offset = verify_asset_at(ctx.ord, m["asset"], outpoint, address)
+    v.save(state="funded", outpoint=outpoint, value=value, offset=offset)
+    say(f"funded: {asset_label(m['asset'])} is in {outpoint} ({value:,} sat, offset {offset}), confirmed by ord")
+    if offset:
+        warn(f"the inscription is at offset {offset}, not 0: only {value - offset - 1:,} sat of the output can pay fees")
+    rate = m.get("fund_rate") or 1.0
+    say(f"hops left at {rate:g} sat/vB: {hops_left(value, offset, rate)}")
+    say(f"vault {v.id} funded")
+    return 0
+
+
+# ---------------------------------------------------------------- reliq out
+def cmd_out(args, home):
+    home.acquire()
+    v = home.find(args.vault)
+    ctx = Ctx(home, v.network, args.mainnet_i_understand)
+    m = v.meta
+    if m["state"] == "spent-pending":
+        return broadcast_and_finish(ctx, v, args.to)
+    check_can_build_spend(m)
+    if not args.to:
+        raise Refusal("--to is required: an address, or new-lock")
+    asset = m["asset"]
+
+    # 2. re-check the chain: our UTXO unspent, asset still in it, and no other UTXO at the lock
+    utxo = ctx.node.txout(m["outpoint"], include_mempool=True)
+    if not utxo:
+        raise Refusal(f"the lock's output {m['outpoint']} is spent or unknown to the node; run reliq list --check")
+    value = round(utxo["value"] * 100_000_000)
+    if value != m["value"]:
+        raise Refusal(f"the lock's output holds {value:,} sat, the vault recorded {m['value']:,}")
+    ctx.sync_ord()
+    offset = verify_asset_at(ctx.ord, asset, m["outpoint"], m["address"], expect_offset=m["offset"])
+    extras = extra_utxos(ctx.node.scan_address(m["address"]), m["outpoint"])
+
+    # 4-5. fee and asset safety
+    est = ctx.node.estimate_rate()
+    rate = pick_rate(args.fee_rate, est, args.allow_slow, ctx.network)
+    fee = spend_fee(rate)
+    check_asset_survives(value, offset, fee)
+    out_value = value - fee
+
+    dest_vault = None
+    if args.to == "new-lock":
+        level = args.level or m["level"]
+        check_level(level)
+        try:                                     # the new lock must be able to pay its own spend later
+            check_asset_survives(out_value, offset, fee)
+        except Refusal as e:
+            raise Refusal(f"the new lock would hold {out_value:,} sat and could not pay its own spend at "
+                          f"{rate:g} sat/vB ({e}). Send it to an ordinary address instead.") from None
+    else:
+        try:
+            check_network_address(args.to, ctx.network)
+        except AddressError as e:
+            raise Refusal(f"--to {args.to}: {e}") from None
+        check_destination_not_a_used_lock(args.to, [x.meta for x in ctx.home.vaults()])
+
+    if extras:
+        warn(f"the lock address holds {len(extras)} other output(s) besides the asset's:")
+        for u in extras:
+            warn(f"  {u['txid']}:{u['vout']}  {u['sats']:,} sat")
+        warn("after this spend they can never be spent (a lock signs once). They will be stranded.")
+        if ctx.io.ask("Type 'strand' to spend anyway: ").strip() != "strand":
+            raise Refusal("not confirmed; nothing was built")
+
+    # 6. passphrase first, so a wrong one fails before anything else happens
+    passphrase = ctx.io.secret(f"Passphrase of vault {v.id}: ")
+    plain = v.decrypt_lock(passphrase)
+    doc = json.loads(plain)
+    check_lock_file_unspent(doc.get("spent_by"), m)
+    if p2wsh_address(doc["script"], ctx.network) != m["address"]:
+        raise Refusal("the decrypted lock file is not this vault's lock")
+    del doc
+
+    if args.to == "new-lock":
+        dest_vault = ctx.home.new_vault(ctx.network, {"asset": asset, "reserve": out_value, "level": level,
+                                                      "pqsb_commit": ctx.pqsb.version(), "funding_from": v.id,
+                                                      "reliq_version": __version__})
+        say(f"new vault {dest_vault.id} for the destination lock")
+        make_lock(ctx, dest_vault, level)
+        confirm_backup(ctx, dest_vault)
+        to = dest_vault.meta["address"]
+    else:
+        to = args.to
+
+    say(f"spending {m['outpoint']} ({value:,} sat) to {to}, fee {fee:,} sat at {rate:g} sat/vB ...")
+    with ctx.home.plaintext_dir() as d:
+        lock_path = os.path.join(d, "lock.json")
+        fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(plain)
+        del plain
+        halt("spend-plaintext")
+        raw, txid, pchecks = ctx.pqsb.spend(lock_path, m["outpoint"], value, to, fee, v.path("fund.hex"))
+        decoded = ctx.node.decode(raw)
+        if decoded.get("txid") != txid:
+            raise Refusal("PQSB's reported txid differs from its transaction's")
+        check_spend_tx(decoded, m["outpoint"], to, out_value)
+        with open(lock_path, "rb") as f:
+            changed = f.read()
+        if json.loads(changed).get("spent_by") != txid:
+            raise Refusal("PQSB did not record the spend in its lock file; not using the spend")
+        # record the spend before anything can broadcast it, then re-encrypt the changed lock file
+        v.write_file("spend.hex", (raw + "\n").encode())
+        v.save(state="spent-pending", spend_txid=txid, spend_to=to, spend_fee=fee, spend_rate=rate,
+               spend_to_vault=dest_vault.id if dest_vault else None, pqsb_checks=pchecks, lock_enc_has_spend=False)
+        if dest_vault:
+            dest_vault.save(state="funding", fund_txid=txid)
+        v.store_lock(changed, passphrase)
+        v.save(lock_enc_has_spend=True)
+        del changed
+    say(f"spend {txid} built and recorded (vault {v.id} is spent-pending)")
+    if pchecks["cons"] != "accepted":
+        warn("PQSB's consensus library check did not run (verifier/ not built); relying on testmempoolaccept")
+    halt("before-broadcast")
+    return broadcast_and_finish(ctx, v, None)
+
+
+def broadcast_and_finish(ctx, v, to):
+    m = v.meta
+    raw = v.read_file("spend.hex").decode().strip()
+    decoded = ctx.node.decode(raw)
+    check_resume_matches(m, decoded.get("txid"), to)
+    txid = m["spend_txid"]
+    if ctx.node.tx_or_none(txid):
+        say(f"spend {txid} is already in the mempool or a block")
+    else:
+        r = ctx.node.test_accept(raw)
+        if not r.get("allowed"):
+            raise Refusal(f"testmempoolaccept refused the spend: {r.get('reject-reason')}. Vault {v.id} stays "
+                          f"spent-pending with the same transaction; run reliq out {v.id} again to retry.")
+        ctx.node.broadcast(raw)
+        say(f"broadcast {txid}")
+    tx = ctx.node.wait_confirmed(txid, say)
+    dest_op = f"{txid}:0"
+    out_value = round(tx["vout"][0]["value"] * 100_000_000)
+    ctx.sync_ord()
+    asset = m["asset"]
+    offset = verify_asset_at(ctx.ord, asset, dest_op, m["spend_to"],
+                             expect_offset=m["offset"] if asset["kind"] == "inscription" else None)
+    v.save(state="spent", spend_outpoint=dest_op)
+    say(f"spent: {asset_label(asset)} is in {dest_op} at {m['spend_to']} ({out_value:,} sat, offset {offset}), "
+        "confirmed by ord")
+    if m.get("spend_to_vault"):
+        dv = ctx.home.find(m["spend_to_vault"])
+        dv.write_file("fund.hex", (raw + "\n").encode())
+        dv.save(state="funded", fund_txid=txid, outpoint=dest_op, value=out_value, offset=offset)
+        rate = m.get("spend_rate") or 1.0
+        say(f"vault {dv.id} funded; hops left at {rate:g} sat/vB: {hops_left(out_value, offset, rate)}")
+    return 0
+
+
+# ---------------------------------------------------------------- reliq list
+def cmd_list(args, home):
+    vaults = home.vaults(args.network)
+    if not vaults:
+        say(f"no vaults in {home.path}")
+        return 0
+    issues = 0
+    by_net = {}
+    for v in vaults:
+        by_net.setdefault(v.network, []).append(v)
+    for net, vs in by_net.items():
+        ctx = None
+        rate = None
+        try:
+            check_network(net, True)
+            if net == "mainnet":
+                print(MAINNET_WARNING, file=sys.stderr)
+            cfg = config.load(home.path, net)
+            node = Node(cfg)
+            node.check_chain()
+            est = node.estimate_rate()
+            rate = max(est, 1.0) if est is not None else None
+            ctx = (node, Ord(cfg))
+        except Refusal as e:
+            warn(f"{net}: node not usable ({e}); showing recorded state only")
+            if args.check:
+                issues += 1
+        say(f"{net}" + (f"  (next-block {rate:g} sat/vB, {spend_fee(rate):,} sat a spend)" if rate else ""))
+        say(f"  {'vault':<18} {'level':>5}  {'state':<13} {'value':>8} {'offset':>6} {'hops':>4}  asset / address")
+        for v in vs:
+            m = v.meta
+            hops = hops_left(m["value"], m.get("offset", 0), rate) if (rate and m.get("value") and
+                                                                       m["state"] == "funded") else "-"
+            say(f"  {v.id:<18} {m.get('level', '?'):>5}  {m['state']:<13} {m.get('value', '-'):>8} "
+                f"{m.get('offset', '-'):>6} {hops:>4}  {asset_label(m['asset'])}")
+            say(f"  {'':<18} {'':>5}  {'':<13} {'':>8} {'':>6} {'':>4}  {m.get('address', '-')}")
+            if args.check and ctx:
+                for problem in check_vault(ctx, v):
+                    issues += 1
+                    say(f"    ! {problem}")
+    if args.check:
+        say(f"\n{issues} problem(s) found" if issues else "\nall vaults agree with the chain")
+    return 1 if issues else 0
+
+
+def check_vault(ctx, v):
+    node, ordc = ctx
+    m = v.meta
+    state = m["state"]
+    out = []
+    utxos = node.scan_address(m["address"]) if m.get("address") else []
+    if state in ("created", "backed-up"):
+        if utxos:
+            out.append(f"the lock address holds {len(utxos)} output(s) though reliq never funded it")
+        return out
+    if state == "funding":
+        return [f"funding not finished: run reliq in --resume {v.id}" if not m.get("funding_from")
+                else f"funded by vault {m['funding_from']}'s spend, not finished: run reliq out {m['funding_from']}"]
+    if state == "spent-pending":
+        out.append(f"spend {m['spend_txid']} recorded but not confirmed: run reliq out {v.id}")
+    if state == "funded":
+        if not node.txout(m["outpoint"], include_mempool=True):
+            out.append(f"the lock's output {m['outpoint']} is spent or missing, but no spend is recorded")
+        else:
+            ordc.wait_synced(node.height())
+            try:
+                verify_asset_at(ordc, m["asset"], m["outpoint"], m["address"], expect_offset=m.get("offset"))
+            except Refusal as e:
+                out.append(str(e))
+    stranded = extra_utxos(utxos, m.get("outpoint", "")) if state != "spent" else utxos
+    if stranded:
+        total = sum(u["sats"] for u in stranded)
+        out.append(f"{len(stranded)} extra output(s) at the lock address ({total:,} sat): "
+                   + ("stranded, the lock is spent" if state == "spent" else "they cannot be spent with the lock's one spend"))
+    return out
+
+
+# ---------------------------------------------------------------- main
+def build_parser():
+    p = argparse.ArgumentParser(prog="reliq", description="Move inscriptions and runes into PQSB locks and out.")
+    p.add_argument("--version", action="version", version=f"reliq {__version__}")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(sp):
+        sp.add_argument("--fee-rate", default="auto", help="sat/vB, or auto (the node's next-block estimate)")
+        sp.add_argument("--allow-slow", action="store_true", help="allow a fee rate under the next-block estimate")
+        sp.add_argument("--mainnet-i-understand", action="store_true", help="required on mainnet")
+        sp.add_argument("--level", type=int, default=None, help=f"PQSB level of a new lock (default {DEFAULT_LEVEL})")
+
+    a = sub.add_parser("in", help="make a lock and move an asset into it")
+    a.add_argument("--asset", help="inscription id, or AMOUNT:RUNE")
+    a.add_argument("--reserve", type=int, default=DEFAULT_RESERVE, help="the lock output's value in sat")
+    a.add_argument("--network", default="regtest", choices=("regtest", "signet", "testnet", "mainnet"))
+    a.add_argument("--resume", metavar="VAULT", help="finish a vault whose funding was interrupted")
+    common(a)
+
+    o = sub.add_parser("out", help="spend a lock to an address or a new lock")
+    o.add_argument("vault")
+    o.add_argument("--to", help="destination address, or new-lock")
+    common(o)
+
+    lst = sub.add_parser("list", help="show vaults")
+    lst.add_argument("--network", default=None, choices=("regtest", "signet", "testnet", "mainnet"))
+    lst.add_argument("--check", action="store_true", help="compare each vault with the chain and ord")
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    home = Home(config.home_path())
+    try:
+        if args.cmd == "in":
+            return cmd_in(args, home)
+        if args.cmd == "out":
+            return cmd_out(args, home)
+        return cmd_list(args, home)
+    except Refusal as e:
+        print(f"refused: {e}", file=sys.stderr, flush=True)
+        return 2
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())
