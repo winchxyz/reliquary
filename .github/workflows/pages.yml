@@ -1,4 +1,5 @@
 name: pages
+# Publishes site/ (built from web/ by npm --prefix web run build) to GitHub Pages.
 on:
   push:
     branches: [master]
