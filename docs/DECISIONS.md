@@ -32,7 +32,7 @@ Add a dated line when something is decided or reversed. Keep the reason.
 
 ## Open
 
-1. **License of PQSB.** No license file in `EspressoSystems/PQSB` at commit `944bc932`. Until they answer, we depend on it at arm's length and do not redistribute it. If they decline or stay silent, the alternative is to write the lock builder and search ourselves from the paper. A draft message is in `OUTREACH.md`.
+1. **License of PQSB.** No license file in `EspressoSystems/PQSB` at commit `944bc932`. Until they answer, we depend on it at arm's length and do not redistribute it. If they decline or stay silent, the alternative is to write the lock builder and search ourselves from the paper.
 2. **Name.** Working name `reliquary`, command `reliq`. Not checked for conflicts on GitHub, PyPI or with existing crypto projects. Alternatives considered: `permafrost`, `amber`.
 3. ~~Default level for mainnet~~: decided 2026-12-05 (80).
 4. ~~Who verifies on mainnet~~: decided 2026-12-05 (public indexers under the rule above; a local ord server remains an option).

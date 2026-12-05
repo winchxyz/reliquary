@@ -138,7 +138,7 @@ Reading (`qsb2/cli.py` `p2wsh_build_spend`, `qsb2/p2wsh_pins.py` `try_tx`/`witne
 
 Consequences:
 - Partial rune sends (Stage 3) are feasible: `[destination, change to a new lock, OP_RETURN runestone]` is a transaction PQSB's signer already handles.
-- But PQSB's CLI builds only one output, and we call PQSB as a program because its code has no license. Multi-output spends therefore need either a PQSB CLI option (ask Espresso) or a license that lets us import `qsb2`. Add this to the license question in `OUTREACH.md`.
+- But PQSB's CLI builds only one output, and we call PQSB as a program because its code has no license. Multi-output spends therefore need either a PQSB CLI option (ask Espresso) or a license that lets us import `qsb2`. Part of the license question to Espresso.
 - Sales (Stage 4) can be built: the buyer fixes its input and the outputs, the seller searches and signs, the buyer signs last. The seller's lock signature is still visible to the buyer before broadcast.
 
 ## E7. Outsourcing the search
