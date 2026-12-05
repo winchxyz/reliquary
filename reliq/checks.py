@@ -129,7 +129,8 @@ def check_no_force(argv):
 
 
 def check_spend_tx(decoded, outpoint, to_address, expected_value):
-    """The transaction PQSB built: one input (our outpoint), one output (to_address, value - fee)."""
+    """The transaction PQSB built (as reliq.tx.parse returns it): one input (our outpoint), one output
+    (to_address, value - fee)."""
     vin = decoded.get("vin", [])
     vout = decoded.get("vout", [])
     txid, n = outpoint.split(":")
@@ -137,13 +138,10 @@ def check_spend_tx(decoded, outpoint, to_address, expected_value):
         raise Refusal("PQSB's spend does not have exactly one input spending the lock's outpoint")
     if len(vout) != 1:
         raise Refusal(f"PQSB's spend has {len(vout)} outputs, expected 1")
-    o = vout[0]
-    addr = o.get("scriptPubKey", {}).get("address")
-    sats = round(o.get("value", 0) * 100_000_000)
-    if addr != to_address:
+    if vout[0].get("address") != to_address:
         raise Refusal("PQSB's spend pays a different address than asked")
-    if sats != expected_value:
-        raise Refusal(f"PQSB's spend pays {sats:,} sat, expected {expected_value:,}")
+    if vout[0].get("sats") != expected_value:
+        raise Refusal(f"PQSB's spend pays {vout[0].get('sats'):,} sat, expected {expected_value:,}")
 
 
 def check_destination_not_a_used_lock(to_address, vaults):

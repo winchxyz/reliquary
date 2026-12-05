@@ -127,7 +127,7 @@ class TestRules(unittest.TestCase):
 
     def test_spend_tx(self):
         d = {"vin": [{"txid": "aa" * 32, "vout": 2}],
-             "vout": [{"value": 0.00008911, "scriptPubKey": {"address": "bcrt1qdest"}}]}
+             "vout": [{"n": 0, "sats": 8911, "address": "bcrt1qdest"}]}
         checks.check_spend_tx(d, "aa" * 32 + ":2", "bcrt1qdest", 8911)
         for bad in (("aa" * 32 + ":1", "bcrt1qdest", 8911), ("aa" * 32 + ":2", "bcrt1qelse", 8911),
                     ("aa" * 32 + ":2", "bcrt1qdest", 8910)):

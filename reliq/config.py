@@ -20,6 +20,9 @@ config.json (every key optional):
 
 Keys under "networks.<name>" override top-level keys of the same name.
 Environment: RELIQ_HOME, PQSB_HOME, RELIQ_ORD_URL, RELIQ_BITCOIN_CLI, RELIQ_ORD.
+
+On mainnet nothing but pqsb_home is needed: the chain comes from mempool.space, asset locations from UniSat and
+Xverse (both must agree), and deposits are made from your own wallet on the deposit page.
 """
 import json
 import os
@@ -34,8 +37,22 @@ DEFAULTS = {
     "ord_args": [],
     "ord_url": "http://127.0.0.1:80",
     "mine_to": None,
-    "confirm_timeout": 3600,
+    "confirm_timeout": 6 * 3600,
     "poll_interval": 2.0,
+    # where the chain and the asset's location come from: "node" (bitcoin-cli) or "public" (Esplora API);
+    # "ord" (your ord server) or "public" (UniSat + Xverse APIs). Default: node + ord on regtest, public elsewhere.
+    "backend": None,
+    "indexer": None,
+    "esplora_url": None,
+    "unisat_url": None,
+    "unisat_api_key": None,
+    "xverse_url": None,
+    # how the asset reaches the lock: "ord-wallet" (reliq calls ord wallet send) or "external" (your own wallet,
+    # through the deposit page). Default: ord-wallet with a node backend, external with the public one.
+    "deposit": None,
+    "page_url": "https://winchxyz.github.io/reliquary/",
+    "index_timeout": None,
+    "deposit_timeout": 6 * 3600,
 }
 
 ENV = {
@@ -69,4 +86,9 @@ def load(home, network):
         if cfg.get(k):
             cfg[k] = os.path.expanduser(cfg[k])
     cfg["network"] = network
+    public = (cfg["backend"] or ("node" if network == "regtest" else "public")) == "public"
+    if not cfg["deposit"]:
+        cfg["deposit"] = "external" if public else "ord-wallet"
+    if cfg["index_timeout"] is None:
+        cfg["index_timeout"] = 120 if network == "regtest" else 2 * 3600
     return cfg

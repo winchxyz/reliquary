@@ -5,17 +5,20 @@ import json
 import os
 import signal
 import sys
-from decimal import Decimal
+import time
+import urllib.parse
 
 from . import __version__, config
 from .addr import AddressError, check_network_address, p2wsh_address
-from .btc import Node
+from .chain import make_chain
 from .checks import (MAINNET_WARNING, Refusal, check_address_unused, check_asset_survives, check_can_build_spend,
                      check_destination_not_a_used_lock, check_fee_rate, check_level, check_lock_file_unspent,
                      check_network, check_reserve, check_resume_matches, check_spend_tx, extra_utxos, hops_left,
                      spend_fee)
+from .indexer import make_indexer, wait_inscription, wait_runes
 from .ordx import Ord, asset_label, parse_asset
 from .pqsb import NETWORK as PQSB_NETWORK, Pqsb
+from .tx import parse as parse_tx
 from .vault import MIN_PASSPHRASE, Home
 
 DEFAULT_RESERVE = 10_000
@@ -29,6 +32,11 @@ def say(msg=""):
 
 def warn(msg):
     print("warning: " + msg, file=sys.stderr, flush=True)
+
+
+def note(msg):
+    """Progress messages from waits: warnings go to stderr, the rest to stdout."""
+    (warn(msg[len("warning: "):]) if msg.startswith("warning: ") else say(msg))
 
 
 class IO:
@@ -67,11 +75,22 @@ class Ctx:
         self.home = home
         self.network = network
         self.cfg = config.load(home.path, network)
-        self.node = Node(self.cfg)
-        self.node.check_chain()
-        self.ord = Ord(self.cfg)
+        self.chain = make_chain(self.cfg)
+        self.chain.check_chain()
+        self.idx = make_indexer(self.cfg, self.chain.height)
         self.io = IO()
         self._pqsb = None
+        self._ord = None
+
+    @property
+    def external_deposit(self):
+        return self.cfg["deposit"] == "external"
+
+    @property
+    def wallet(self):
+        if self._ord is None:
+            self._ord = Ord(self.cfg)
+        return self._ord
 
     @property
     def pqsb(self):
@@ -79,8 +98,9 @@ class Ctx:
             self._pqsb = Pqsb(self.cfg)
         return self._pqsb
 
-    def sync_ord(self):
-        self.ord.wait_synced(self.node.height())
+    @property
+    def index_timeout(self):
+        return float(self.cfg["index_timeout"])
 
 
 def pick_rate(arg, estimate, allow_slow, network):
@@ -89,7 +109,7 @@ def pick_rate(arg, estimate, allow_slow, network):
             warn("the regtest node has no fee estimate yet; using 1 sat/vB")
             return 1.0
         if estimate is None:
-            raise Refusal("the node has no next-block fee estimate; pass --fee-rate")
+            raise Refusal("no next-block fee estimate available; pass --fee-rate")
         rate = max(estimate, 1.0)
     else:
         try:
@@ -98,7 +118,7 @@ def pick_rate(arg, estimate, allow_slow, network):
             raise Refusal(f"--fee-rate must be a number or auto, got {arg!r}") from None
     check_fee_rate(rate, estimate, allow_slow)
     if estimate is None and network != "regtest":
-        warn("the node has no fee estimate; using the rate you gave")
+        warn("no fee estimate available; using the rate you gave")
     return rate
 
 
@@ -144,33 +164,16 @@ def confirm_backup(ctx, v):
         raise Refusal(f"backup not confirmed, nothing was sent. Continue later with: reliq in --resume {v.id}")
 
 
-# ---------------------------------------------------------------- verification against ord
-def verify_asset_at(ordc, asset, outpoint, address, expect_offset=None):
-    """Rule 4: ord must show the asset in `outpoint` at `address`. Returns the inscription's offset (0 for runes)."""
+# ---------------------------------------------------------------- verification against an indexer
+def verify_asset_at(ctx, asset, outpoint, address, expect_offset=None):
+    """Rule 4: the indexer must show the asset in `outpoint` at `address`. Returns the offset (0 for runes)."""
     if asset["kind"] == "inscription":
-        loc = ordc.inscription(asset["id"])
-        if not loc or loc["outpoint"] != outpoint or loc["address"] != address:
-            raise Refusal(f"ord does not show {asset['id']} in {outpoint} at {address}; it shows "
-                          f"{loc['outpoint'] + ' at ' + str(loc['address']) if loc else 'nothing'}")
-        if expect_offset is not None and loc["offset"] != expect_offset:
-            raise Refusal(f"ord shows the inscription at offset {loc['offset']}, expected {expect_offset}")
-        others = [i for i in ordc.output_inscriptions(outpoint) if i != asset["id"]]
-        if others:
-            warn(f"{outpoint} also holds {len(others)} other inscription(s); they move with it")
-        if ordc.output_runes(outpoint):
-            warn(f"{outpoint} also holds runes; they move with it")
-        return loc["offset"]
-    out = ordc.output(outpoint) or {}
-    if out.get("address") != address:
-        raise Refusal(f"ord shows {outpoint} at {out.get('address')}, expected {address}")
-    runes = ordc.output_runes(outpoint)
-    have = runes.get(asset["rune"])
-    if have != Decimal(asset["amount"]):
-        raise Refusal(f"ord shows {have or 0} {asset['rune']} in {outpoint}, expected {asset['amount']}")
-    if len(runes) > 1:
-        warn(f"{outpoint} also holds other runes; they move with it")
-    if out.get("inscriptions"):
-        warn(f"{outpoint} also holds inscriptions; they move with it")
+        return wait_inscription(ctx.idx, asset["id"], outpoint, address, ctx.index_timeout, note, expect_offset)
+    txid, n = outpoint.split(":")
+    t = ctx.chain.tx(txid)
+    if not t or int(n) >= len(t["vout"]) or t["vout"][int(n)]["address"] != address:
+        raise Refusal(f"{outpoint} does not pay {address}")
+    wait_runes(ctx.idx, outpoint, asset["rune"], asset["amount"], ctx.index_timeout, note)
     return 0
 
 
@@ -188,14 +191,16 @@ def cmd_in(args, home):
     level = args.level or DEFAULT_LEVEL
     check_level(level)
     reserve = args.reserve
-    est = ctx.node.estimate_rate()
+    est = ctx.chain.estimate_rate()
     rate = pick_rate(args.fee_rate, est, args.allow_slow, ctx.network)
     check_reserve(reserve, max(rate, est or 0))
-    ctx.sync_ord()
-    if not ctx.ord.wallet_has(asset):
-        raise Refusal(f"{asset_label(asset)} is not in the ord wallet")
+    if not ctx.external_deposit:
+        ctx.wallet.wait_synced(ctx.chain.height())
+        if not ctx.wallet.wallet_has(asset):
+            raise Refusal(f"{asset_label(asset)} is not in the ord wallet")
     v = ctx.home.new_vault(ctx.network, {"asset": asset, "reserve": reserve, "level": level,
-                                         "pqsb_commit": ctx.pqsb.version(), "reliq_version": __version__})
+                                         "pqsb_commit": ctx.pqsb.version(), "reliq_version": __version__,
+                                         "deposit": ctx.cfg["deposit"]})
     say(f"vault {v.id} ({ctx.network})")
     make_lock(ctx, v, level)
     return fund(ctx, v, rate)
@@ -206,13 +211,16 @@ def resume_in(ctx, v, args):
     if state == "created":
         raise Refusal(f"vault {v.id} never got a verified lock; it holds nothing. Start a new one with reliq in.")
     if state == "backed-up":
-        est = ctx.node.estimate_rate()
+        if v.meta.get("funding_from"):
+            raise Refusal(f"vault {v.id} is the destination of vault {v.meta['funding_from']}; nothing to deposit")
+        est = ctx.chain.estimate_rate()
         rate = pick_rate(args.fee_rate, est, args.allow_slow, ctx.network)
         check_reserve(v.meta["reserve"], max(rate, est or 0))
-        ctx.sync_ord()
-        if not ctx.ord.wallet_has(v.meta["asset"]):
-            raise Refusal(f"{asset_label(v.meta['asset'])} is not in the ord wallet")
-        return fund(ctx, v, rate)
+        if not ctx.external_deposit:
+            ctx.wallet.wait_synced(ctx.chain.height())
+            if not ctx.wallet.wallet_has(v.meta["asset"]):
+                raise Refusal(f"{asset_label(v.meta['asset'])} is not in the ord wallet")
+        return fund(ctx, v, rate, resumed=True)
     if state == "funding":
         if v.meta.get("funding_from"):
             raise Refusal(f"vault {v.id} is funded by the spend of vault {v.meta['funding_from']}: "
@@ -221,7 +229,14 @@ def resume_in(ctx, v, args):
     raise Refusal(f"vault {v.id} is {state}; nothing to resume")
 
 
-def fund(ctx, v, rate):
+def deposit_link(ctx, v, rate):
+    m = v.meta
+    q = urllib.parse.urlencode({"net": ctx.network, "lock": m["address"], "asset": asset_label(m["asset"]),
+                                "reserve": m["reserve"], "rate": f"{rate:g}", "vault": v.id})
+    return ctx.cfg["page_url"].rstrip("/") + "/#deposit?" + q
+
+
+def fund(ctx, v, rate, resumed=False):
     m = v.meta
     address, reserve = m["address"], m["reserve"]
     confirm_backup(ctx, v)
@@ -229,14 +244,43 @@ def fund(ctx, v, rate):
     say(f"reserve       {reserve:,} sat (the lock output's value)")
     say(f"hops          {hops_left(reserve, 0, rate)} lock-to-lock moves at {rate:g} sat/vB "
         f"({spend_fee(rate):,} sat each)")
-    if v.meta.get("fund_txid"):
+    if m.get("fund_txid"):
         raise Refusal(f"vault {v.id} already records funding {m['fund_txid']}; a lock takes one deposit")
-    check_address_unused(address, ctx.node.scan_address(address))
+    utxos = ctx.chain.utxos(address)
+    if ctx.external_deposit:
+        if len(utxos) > 1:
+            raise Refusal(f"lock address {address} already holds {len(utxos)} outputs; a lock takes one deposit. "
+                          "Nothing more will be sent. Run reliq list --check.")
+        if not (resumed and len(utxos) == 1):
+            check_address_unused(address, utxos)
+            say("\nDeposit the asset from your wallet on this page (it shows this lock address; check it matches):")
+            say(f"  {deposit_link(ctx, v, rate)}")
+            say("Waiting for the deposit to appear (Ctrl-C is safe: continue with "
+                f"reliq in --resume {v.id}) ...")
+        dep = wait_for_deposit(ctx, address)
+        v.save(state="funding", fund_rate=rate, fund_txid=dep["txid"])
+        say(f"deposit seen: {dep['txid']}")
+        return finish_funding(ctx, v)
+    check_address_unused(address, utxos)
     v.save(state="funding", fund_rate=rate)
-    txid = ctx.ord.send(m["asset"], address, reserve, rate)
+    txid = ctx.wallet.send(m["asset"], address, reserve, rate)
     v.save(fund_txid=txid)
     say(f"sent: {txid}")
     return finish_funding(ctx, v)
+
+
+def wait_for_deposit(ctx, address):
+    deadline = time.time() + float(ctx.cfg["deposit_timeout"])
+    while True:
+        utxos = ctx.chain.utxos(address)
+        if len(utxos) == 1:
+            return utxos[0]
+        if len(utxos) > 1:
+            raise Refusal(f"{address} received {len(utxos)} outputs; a lock takes one deposit. "
+                          "Not choosing one. Run reliq list --check.")
+        if time.time() > deadline:
+            raise Refusal("no deposit seen yet; nothing has changed. Continue later with reliq in --resume")
+        time.sleep(float(ctx.cfg["poll_interval"]) if ctx.network == "regtest" else 10)
 
 
 def finish_funding(ctx, v):
@@ -244,25 +288,24 @@ def finish_funding(ctx, v):
     address = m["address"]
     txid = m.get("fund_txid")
     if not txid:
-        utxos = ctx.node.scan_address(address)
+        utxos = ctx.chain.utxos(address)
         if len(utxos) != 1:
             raise Refusal(f"vault {v.id} was being funded but no funding txid was recorded and the address holds "
-                          f"{len(utxos)} confirmed output(s). Nothing is sent again. Check the ord wallet's history; "
+                          f"{len(utxos)} output(s). Nothing is sent again. Check your wallet's history; "
                           "if a send is unconfirmed, run this again after it confirms.")
         txid = utxos[0]["txid"]
         v.save(fund_txid=txid)
-    tx = ctx.node.wait_confirmed(txid, say)
-    outs = [o for o in tx["vout"] if o["scriptPubKey"].get("address") == address]
+    tx = ctx.chain.wait_confirmed(txid, say)
+    outs = [o for o in tx["vout"] if o["address"] == address]
     if len(outs) != 1:
         raise Refusal(f"funding transaction {txid} pays the lock {len(outs)} times, expected once")
-    vout = outs[0]["n"]
-    value = round(outs[0]["value"] * 100_000_000)
+    vout, value = outs[0]["n"], outs[0]["sats"]
     outpoint = f"{txid}:{vout}"
-    v.write_file("fund.hex", (ctx.node.raw_tx(txid) + "\n").encode())
-    ctx.sync_ord()
-    offset = verify_asset_at(ctx.ord, m["asset"], outpoint, address)
+    v.write_file("fund.hex", (ctx.chain.raw_tx(txid) + "\n").encode())
+    offset = verify_asset_at(ctx, m["asset"], outpoint, address)
     v.save(state="funded", outpoint=outpoint, value=value, offset=offset)
-    say(f"funded: {asset_label(m['asset'])} is in {outpoint} ({value:,} sat, offset {offset}), confirmed by ord")
+    say(f"funded: {asset_label(m['asset'])} is in {outpoint} ({value:,} sat, offset {offset}), "
+        f"confirmed by the indexer{'s' if ctx.idx.kind == 'public' else ''}")
     if offset:
         warn(f"the inscription is at offset {offset}, not 0: only {value - offset - 1:,} sat of the output can pay fees")
     rate = m.get("fund_rate") or 1.0
@@ -285,18 +328,17 @@ def cmd_out(args, home):
     asset = m["asset"]
 
     # 2. re-check the chain: our UTXO unspent, asset still in it, and no other UTXO at the lock
-    utxo = ctx.node.txout(m["outpoint"], include_mempool=True)
-    if not utxo:
-        raise Refusal(f"the lock's output {m['outpoint']} is spent or unknown to the node; run reliq list --check")
-    value = round(utxo["value"] * 100_000_000)
+    o = ctx.chain.outspent(m["outpoint"])
+    if not o or not o["unspent"]:
+        raise Refusal(f"the lock's output {m['outpoint']} is spent or unknown; run reliq list --check")
+    value = o["sats"]
     if value != m["value"]:
         raise Refusal(f"the lock's output holds {value:,} sat, the vault recorded {m['value']:,}")
-    ctx.sync_ord()
-    offset = verify_asset_at(ctx.ord, asset, m["outpoint"], m["address"], expect_offset=m["offset"])
-    extras = extra_utxos(ctx.node.scan_address(m["address"]), m["outpoint"])
+    offset = verify_asset_at(ctx, asset, m["outpoint"], m["address"], expect_offset=m["offset"])
+    extras = extra_utxos(ctx.chain.utxos(m["address"]), m["outpoint"])
 
     # 4-5. fee and asset safety
-    est = ctx.node.estimate_rate()
+    est = ctx.chain.estimate_rate()
     rate = pick_rate(args.fee_rate, est, args.allow_slow, ctx.network)
     fee = spend_fee(rate)
     check_asset_survives(value, offset, fee)
@@ -355,8 +397,8 @@ def cmd_out(args, home):
         del plain
         halt("spend-plaintext")
         raw, txid, pchecks = ctx.pqsb.spend(lock_path, m["outpoint"], value, to, fee, v.path("fund.hex"))
-        decoded = ctx.node.decode(raw)
-        if decoded.get("txid") != txid:
+        decoded = parse_tx(raw, ctx.network)
+        if decoded["txid"] != txid:
             raise Refusal("PQSB's reported txid differs from its transaction's")
         check_spend_tx(decoded, m["outpoint"], to, out_value)
         with open(lock_path, "rb") as f:
@@ -374,7 +416,7 @@ def cmd_out(args, home):
         del changed
     say(f"spend {txid} built and recorded (vault {v.id} is spent-pending)")
     if pchecks["cons"] != "accepted":
-        warn("PQSB's consensus library check did not run (verifier/ not built); relying on testmempoolaccept")
+        warn("PQSB's consensus library check did not run (verifier/ not built)")
     halt("before-broadcast")
     return broadcast_and_finish(ctx, v, None)
 
@@ -382,28 +424,26 @@ def cmd_out(args, home):
 def broadcast_and_finish(ctx, v, to):
     m = v.meta
     raw = v.read_file("spend.hex").decode().strip()
-    decoded = ctx.node.decode(raw)
-    check_resume_matches(m, decoded.get("txid"), to)
+    check_resume_matches(m, parse_tx(raw, ctx.network)["txid"], to)
     txid = m["spend_txid"]
-    if ctx.node.tx_or_none(txid):
+    if ctx.chain.tx(txid):
         say(f"spend {txid} is already in the mempool or a block")
     else:
-        r = ctx.node.test_accept(raw)
-        if not r.get("allowed"):
-            raise Refusal(f"testmempoolaccept refused the spend: {r.get('reject-reason')}. Vault {v.id} stays "
+        r = ctx.chain.test_accept(raw)
+        if r is not None and not r["allowed"]:
+            raise Refusal(f"testmempoolaccept refused the spend: {r['reason']}. Vault {v.id} stays "
                           f"spent-pending with the same transaction; run reliq out {v.id} again to retry.")
-        ctx.node.broadcast(raw)
+        ctx.chain.broadcast(raw)
         say(f"broadcast {txid}")
-    tx = ctx.node.wait_confirmed(txid, say)
+    tx = ctx.chain.wait_confirmed(txid, say)
     dest_op = f"{txid}:0"
-    out_value = round(tx["vout"][0]["value"] * 100_000_000)
-    ctx.sync_ord()
+    out_value = tx["vout"][0]["sats"]
     asset = m["asset"]
-    offset = verify_asset_at(ctx.ord, asset, dest_op, m["spend_to"],
+    offset = verify_asset_at(ctx, asset, dest_op, m["spend_to"],
                              expect_offset=m["offset"] if asset["kind"] == "inscription" else None)
     v.save(state="spent", spend_outpoint=dest_op)
     say(f"spent: {asset_label(asset)} is in {dest_op} at {m['spend_to']} ({out_value:,} sat, offset {offset}), "
-        "confirmed by ord")
+        "confirmed by the indexer")
     if m.get("spend_to_vault"):
         dv = ctx.home.find(m["spend_to_vault"])
         dv.write_file("fund.hex", (raw + "\n").encode())
@@ -427,17 +467,12 @@ def cmd_list(args, home):
         ctx = None
         rate = None
         try:
-            check_network(net, True)
-            if net == "mainnet":
-                print(MAINNET_WARNING, file=sys.stderr)
-            cfg = config.load(home.path, net)
-            node = Node(cfg)
-            node.check_chain()
-            est = node.estimate_rate()
+            ctx = Ctx(home, net, True)
+            est = ctx.chain.estimate_rate()
             rate = max(est, 1.0) if est is not None else None
-            ctx = (node, Ord(cfg))
         except Refusal as e:
-            warn(f"{net}: node not usable ({e}); showing recorded state only")
+            warn(f"{net}: chain not reachable ({e}); showing recorded state only")
+            ctx = None
             if args.check:
                 issues += 1
         say(f"{net}" + (f"  (next-block {rate:g} sat/vB, {spend_fee(rate):,} sat a spend)" if rate else ""))
@@ -459,14 +494,15 @@ def cmd_list(args, home):
 
 
 def check_vault(ctx, v):
-    node, ordc = ctx
     m = v.meta
     state = m["state"]
     out = []
-    utxos = node.scan_address(m["address"]) if m.get("address") else []
+    utxos = ctx.chain.utxos(m["address"]) if m.get("address") else []
     if state in ("created", "backed-up"):
-        if utxos:
+        if utxos and not (m.get("deposit") == "external" and len(utxos) == 1):
             out.append(f"the lock address holds {len(utxos)} output(s) though reliq never funded it")
+        elif utxos:
+            out.append(f"a deposit is waiting: run reliq in --resume {v.id}")
         return out
     if state == "funding":
         return [f"funding not finished: run reliq in --resume {v.id}" if not m.get("funding_from")
@@ -474,14 +510,18 @@ def check_vault(ctx, v):
     if state == "spent-pending":
         out.append(f"spend {m['spend_txid']} recorded but not confirmed: run reliq out {v.id}")
     if state == "funded":
-        if not node.txout(m["outpoint"], include_mempool=True):
+        o = ctx.chain.outspent(m["outpoint"])
+        if not o or not o["unspent"]:
             out.append(f"the lock's output {m['outpoint']} is spent or missing, but no spend is recorded")
         else:
-            ordc.wait_synced(node.height())
+            saved = ctx.cfg["index_timeout"]
+            ctx.cfg["index_timeout"] = 0
             try:
-                verify_asset_at(ordc, m["asset"], m["outpoint"], m["address"], expect_offset=m.get("offset"))
+                verify_asset_at(ctx, m["asset"], m["outpoint"], m["address"], expect_offset=m.get("offset"))
             except Refusal as e:
                 out.append(str(e))
+            finally:
+                ctx.cfg["index_timeout"] = saved
     stranded = extra_utxos(utxos, m.get("outpoint", "")) if state != "spent" else utxos
     if stranded:
         total = sum(u["sats"] for u in stranded)
@@ -497,7 +537,7 @@ def build_parser():
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def common(sp):
-        sp.add_argument("--fee-rate", default="auto", help="sat/vB, or auto (the node's next-block estimate)")
+        sp.add_argument("--fee-rate", default="auto", help="sat/vB, or auto (the next-block estimate)")
         sp.add_argument("--allow-slow", action="store_true", help="allow a fee rate under the next-block estimate")
         sp.add_argument("--mainnet-i-understand", action="store_true", help="required on mainnet")
         sp.add_argument("--level", type=int, default=None, help=f"PQSB level of a new lock (default {DEFAULT_LEVEL})")
@@ -516,7 +556,7 @@ def build_parser():
 
     lst = sub.add_parser("list", help="show vaults")
     lst.add_argument("--network", default=None, choices=("regtest", "signet", "testnet", "mainnet"))
-    lst.add_argument("--check", action="store_true", help="compare each vault with the chain and ord")
+    lst.add_argument("--check", action="store_true", help="compare each vault with the chain and the indexer")
     return p
 
 
@@ -533,7 +573,8 @@ def main(argv=None):
         print(f"refused: {e}", file=sys.stderr, flush=True)
         return 2
     except KeyboardInterrupt:
-        print("interrupted", file=sys.stderr)
+        print("\ninterrupted; nothing half-done is left behind. Re-run the same command to continue.",
+              file=sys.stderr)
         return 130
 
 
