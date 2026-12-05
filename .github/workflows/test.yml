@@ -1,0 +1,26 @@
+name: test
+on:
+  push:
+    branches: [master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install cryptography
+      - run: python -m unittest tests.test_units -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm --prefix web ci
+      - run: npm --prefix web test
+      - name: site/ is the build of web/
+        run: |
+          npm --prefix web run build
+          git diff --exit-code -- site

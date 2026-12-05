@@ -14,7 +14,9 @@ In:
 - Encrypted lock files with a verified backup
 - Verification of every step against ord
 
-Out (later stages): any UI, BRC-20, Alkanes, partial rune sends, several assets in one lock, batch moves, sales.
+Out (later stages): any UI beyond the deposit page, BRC-20, Alkanes, several assets in one lock, batch moves, sales.
+
+Added on 5 December 2026: mainnet without a node (public backend below) and the deposit page.
 
 ## Fee and size figures
 
@@ -137,7 +139,25 @@ Parse their output defensively. If the format is not what we expect, fail closed
 - `wallet_has(asset) -> bool`
 - `send(asset, address, postage, fee_rate) -> txid`
 
-On mainnet the user points the tool at their own ord server. A public-API fallback is a Stage 2 item.
+On mainnet the user can point the tool at their own node and ord server (`backend: node`, `indexer: ord`).
+
+## Public backend (the default off regtest)
+
+- Chain: `chain.py` `EsploraChain` on mempool.space (`esplora_url`). It checks the genesis block hash, verifies that every raw transaction hashes to its txid, and broadcasts with `POST /tx`. There is no `testmempoolaccept`; PQSB's own checks (consensus library, relay rules) are what stands before the broadcast.
+- Indexers: `indexer.py` `PublicIndexer` asks UniSat (`/v1/indexer/inscription/info`, `/v1/indexer/runes/utxo/…/balance`) and Xverse (`/v1/ordinals/inscriptions`). Rule: at least one shows the asset where expected and none shows it elsewhere. Unavailable (rate-limited, down) is not a disagreement.
+- Deposit: `deposit: external`. `reliq in` prints a link to the page, `#deposit?net&lock&asset&reserve&rate&vault`, and waits for an output at the lock address. One output: it records the funding txid and continues as step 9. More than one: refuse.
+
+## The deposit page (`web/`, published from `site/`)
+
+A static page. It never sees the lock's secrets and holds no key.
+
+1. Shows the lock address in groups of four and asks the user to compare it with the terminal.
+2. Connects UniSat (one address) or Xverse (payment + ordinals addresses).
+3. Refuses if the lock address has any transaction. Finds the asset with the indexer rule above, using Xverse's per-address UTXO list (inscriptions with offsets, runes) and UniSat when it answers. Only confirmed UTXOs. Payment UTXOs must carry no inscription and no rune.
+4. Builds one PSBT (`web/src/deposit.js`): inscription UTXO first, so the inscribed sat at offset `o < reserve` lands in output 0 at `o`; or rune UTXOs plus a runestone (edict: AMOUNT to output 0, pointer to a rune-change output back to the wallet). Output 0 is the lock with exactly `reserve` sat.
+5. The wallet signs. The page checks that every input and output is unchanged, checks the lock is still unused, and broadcasts through mempool.space.
+
+Partial rune amounts are possible here (the edict), unlike `ord wallet send` of a whole UTXO.
 
 ## Tests
 
@@ -148,6 +168,13 @@ All on regtest, driven end to end:
 3. Each refusal listed above triggers and leaves the vault state unchanged.
 4. Kill the process between "spend built" and "broadcast"; restart; the tool resumes with the same transaction and never builds a second one.
 5. Wrong passphrase leaves no plaintext behind.
+
+Public backend and page, also on regtest (`tests/fake_public.py` plays mempool.space, UniSat and Xverse):
+
+6. External deposit round trips (inscription, rune); one indexer down is enough, one disagreeing blocks; an interrupted wait resumes and a second payment to the lock is reported (`tests/test_public.py`).
+7. The page's transaction signed by a real wallet: inscription, and a partial rune amount with the rest returned (`tests/test_deposit_page.py`).
+8. The built page in Chromium with stand-in UniSat and Xverse wallets, from `reliq in` to `reliq out` (`tests/test_page_e2e.py`).
+9. The page's own logic offline: `npm --prefix web test`.
 
 ## Done means
 

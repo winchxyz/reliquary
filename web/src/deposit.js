@@ -102,7 +102,7 @@ export function buildDeposit(o) {
   }
 
   const assetInputs = [];
-  const outputs = [{ address: o.lock, value: reserve, type: "p2wsh" }];
+  const outputs = [{ address: o.lock, value: reserve, type: "p2wsh", role: "lock" }];
   let stone = null;
 
   if (o.kind === "inscription") {
@@ -130,7 +130,7 @@ export function buildDeposit(o) {
     }
     if (have < want) throw new Error(`the wallet holds ${have} base units of this rune in usable UTXOs, less than ${want}`);
     const leftover = have > want || otherRunes;
-    if (leftover) outputs.push({ address: o.ordinalsAddress, value: DUST, type: addressType(o.ordinalsAddress, o.network) });
+    if (leftover) outputs.push({ address: o.ordinalsAddress, value: DUST, type: addressType(o.ordinalsAddress, o.network), role: "rune-change" });
     // indexes: 0 lock, 1 rune change (if any), then BTC change, then the runestone; the edict names output 0 only
     stone = runestone({ block, tx, amount: want, output: 0, pointer: leftover ? 1 : undefined });
   } else {
@@ -177,9 +177,9 @@ export function buildDeposit(o) {
     change,
     inputs: inputs.map((u, i) => ({ index: i, address: u.address, txid: u.txid, vout: u.vout, value: Number(u.value) })),
     outputs: [
-      ...outputs.map((x) => ({ address: x.address, value: x.value })),
-      ...(change ? [{ address: o.paymentAddress, value: change }] : []),
-      ...(stone ? [{ opReturn: hex.encode(stone), value: 0 }] : []),
+      ...outputs.map((x) => ({ address: x.address, value: x.value, role: x.role })),
+      ...(change ? [{ address: o.paymentAddress, value: change, role: "change" }] : []),
+      ...(stone ? [{ opReturn: hex.encode(stone), value: 0, role: "runestone" }] : []),
     ],
     runestone: stone ? hex.encode(stone) : null,
   };
@@ -218,12 +218,36 @@ export function inscriptionLandsAt(inputValues, outputValues, inputIndex, offset
 }
 
 // Check a PSBT the wallet gave back (or any PSBT) still has the lock output we built, before broadcasting.
+// With expected.psbt (what we built), every input and output must be unchanged too.
 export function checkSigned(psbtBase64OrHex, expected, network) {
-  const bytes = /^[0-9a-f]+$/i.test(psbtBase64OrHex) ? hex.decode(psbtBase64OrHex) : base64.decode(psbtBase64OrHex);
-  const tx = btc.Transaction.fromPSBT(bytes);
+  const decode = (s) => (/^[0-9a-f]+$/i.test(s) ? hex.decode(s) : base64.decode(s));
+  const tx = btc.Transaction.fromPSBT(decode(psbtBase64OrHex));
   const out0 = tx.getOutput(0);
   if (hex.encode(out0.script) !== hex.encode(outScript(expected.lock, network)) || Number(out0.amount) !== Number(expected.reserve)) {
     throw new Error("the signed transaction does not pay the lock as built; not broadcasting");
   }
+  if (expected.psbt) {
+    const ours = btc.Transaction.fromPSBT(decode(expected.psbt));
+    const outs = (t) => Array.from({ length: t.outputsLength }, (_, i) => {
+      const o = t.getOutput(i);
+      return `${hex.encode(o.script)}/${o.amount}`;
+    }).join(",");
+    const ins = (t) => Array.from({ length: t.inputsLength }, (_, i) => {
+      const x = t.getInput(i);
+      return `${hex.encode(x.txid)}:${x.index}`;
+    }).join(",");
+    if (outs(tx) !== outs(ours) || ins(tx) !== ins(ours)) {
+      throw new Error("the wallet changed the transaction's inputs or outputs; not broadcasting");
+    }
+  }
   return tx;
+}
+
+// Finalize what the wallet left unfinalized and return the raw transaction.
+export function finalizeSigned(tx) {
+  for (let i = 0; i < tx.inputsLength; i++) {
+    const x = tx.getInput(i);
+    if (!x.finalScriptWitness && !x.finalScriptSig) tx.finalizeIdx(i);
+  }
+  return { hex: hex.encode(tx.extract()), txid: tx.id };
 }

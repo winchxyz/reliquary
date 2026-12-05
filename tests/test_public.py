@@ -114,8 +114,14 @@ class Public(unittest.TestCase):
             out.append(line)
             m = re.search(r"#deposit\?(\S+)", line)
             if m:
+                self.last_link = m.group(1)
                 link = dict(urllib.parse.parse_qsl(m.group(1)))
-                deposit(link["lock"], int(link["reserve"]))
+                try:
+                    deposit(link["lock"], int(link["reserve"]))
+                except BaseException:
+                    p.kill()
+                    p.communicate()
+                    raise
                 break
         rest, err = p.communicate(timeout=600)
         stdout = "".join(out) + rest

@@ -23,10 +23,16 @@ Add a dated line when something is decided or reversed. Keep the reason.
 | 2026-12-04 | On regtest only, fall back to 1 sat/vB when the node has no fee estimate | A fresh regtest node has none; other networks still refuse without one |
 | 2026-12-04 | License: Apache-2.0 (Winch) | Permissive like MIT, plus an explicit patent grant and patent-retaliation clause |
 | 2026-12-04 | Destinations must be segwit addresses | Address checks stay in our own small bech32 code |
+| 2026-12-05 | Default level 80 | Signs in about 6 s on the RTX 4070 and in a minute or two on a CPU with SHA extensions (E0); 87 and 88 need a GPU |
+| 2026-12-05 | Mainnet runs without a node: chain from mempool.space (Esplora API), asset location from the Xverse and UniSat indexers | Winch has no node; most holders will not run one. A local node + ord stays available (`backend`/`indexer` = `node`/`ord`) |
+| 2026-12-05 | Indexer rule: at least one indexer shows the asset where expected and none shows it elsewhere | UniSat's keyless API is often rate-limited, so requiring both would block; a disagreement still stops every step |
+| 2026-12-05 | The deposit is made by the user's own wallet (UniSat or Xverse) on a static page; reliq prints the link and watches the lock | The asset never has to be in an ord wallet; the page sees no secret of the lock, the wallet sees none either |
+| 2026-12-05 | The page is static on GitHub Pages and talks only to the wallet, mempool.space, Xverse and UniSat | Nothing of ours to run or trust between the user and the chain |
+| 2026-12-05 | ordinals.com, Hiro and Ordiscan are not used | ordinals.com sits behind a Cloudflare challenge; Hiro and Ordiscan need a key |
 
 ## Open
 
 1. **License of PQSB.** No license file in `EspressoSystems/PQSB` at commit `944bc932`. Until they answer, we depend on it at arm's length and do not redistribute it. If they decline or stay silent, the alternative is to write the lock builder and search ourselves from the paper. A draft message is in `OUTREACH.md`.
 2. **Name.** Working name `reliquary`, command `reliq`. Not checked for conflicts on GitHub, PyPI or with existing crypto projects. Alternatives considered: `permafrost`, `amber`.
-3. **Default level for mainnet.** 80 is PQSB's default and signs in about a minute on a laptop. 87 or 88 needs a GPU. Decide after measuring in Stage 0 (E0).
-4. **Who verifies on mainnet.** A local ord server is the honest answer and a heavy requirement. A public API is convenient and a trust assumption.
+3. ~~Default level for mainnet~~: decided 2026-12-05 (80).
+4. ~~Who verifies on mainnet~~: decided 2026-12-05 (public indexers under the rule above; a local ord server remains an option).

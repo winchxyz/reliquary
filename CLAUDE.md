@@ -6,7 +6,7 @@ Working name: `reliquary`, command `reliq`. Owner: Winch (github.com/winchxyz).
 
 ## Where the project stands
 
-Stage 0 passed on regtest (4 December 2026, `docs/STAGE0-RESULTS.md`). Stage 1, the MVP CLI, is built and its five regtest tests pass; next is its gate in `docs/PLAN.md` (ten mainnet round trips with cheap assets, an outsider repeating one from the README). `docs/SPEC-MVP.md` describes what the code does; keep the two in step.
+Stage 0 passed on regtest (4 December 2026, `docs/STAGE0-RESULTS.md`). Stage 1, the MVP CLI, is built and its regtest tests pass. Since 5 December 2026 mainnet runs without a node (mempool.space + the Xverse and UniSat indexers) and the deposit is made by the user's wallet on the page (`web/` → `site/`, GitHub Pages). Next is the gate in `docs/PLAN.md` (ten mainnet round trips with cheap assets, an outsider repeating one from the README). `docs/SPEC-MVP.md` describes what the code does; keep the two in step.
 
 Read before doing anything:
 
@@ -23,7 +23,7 @@ These exist because a mistake here loses someone's asset permanently.
 1. **One lock, one deposit, one spend.** A PQSB lock is a one-time signature. Never build a second, different spend for a lock. Never send a second UTXO to a lock address. The tool must refuse both.
 2. **Back up before funding.** A lock's secrets must be encrypted, written to disk, read back and checked (the address re-derived from the decrypted file) before the lock address is shown to the user.
 3. **Never lose the asset to fees.** Before any spend, confirm the inscribed sat's offset inside the lock UTXO is lower than the output value after the fee. Refuse otherwise.
-4. **Verify with an indexer, not by assumption.** After every deposit and every spend, ask ord where the asset is. A step is done only when ord agrees.
+4. **Verify with an indexer, not by assumption.** After every deposit and every spend, ask where the asset is: ord, or the public indexers (at least one shows it where expected, none shows it elsewhere). A step is done only when they agree.
 5. **Mainnet is opt-in and loud.** Default network is regtest. Mainnet needs an explicit flag and prints the "unaudited, experimental" warning every time.
 6. **Never log or print secrets.** Not the lock file, not the passphrase, not decrypted temp paths.
 7. **Do not vendor Espresso's code.** Their repository has no license file. We call their tool as an external program from a path the user provides (`PQSB_HOME`). Do not copy their source into this repo. See `docs/DECISIONS.md`.
@@ -51,7 +51,15 @@ reliq/            the package
   checks.py       the hard rules above, as functions that raise
   addr.py         bech32/bech32m and the P2WSH address of a script (backup check)
   config.py       where the external tools are ($RELIQ_HOME/config.json)
-tests/            test_units.py (offline), test_regtest.py (SPEC tests 1-5)
+  chain.py        the chain: bitcoin-cli (NodeChain) or mempool.space's Esplora API (EsploraChain)
+  indexer.py      where an asset is: ord (OrdIndexer) or UniSat + Xverse (PublicIndexer)
+  tx.py           raw transaction parsing (the public backend checks what it fetches)
+tests/            test_units.py (offline), test_regtest.py (SPEC tests 1-5), test_public.py (public backend,
+                  fake_public.py plays the services), test_deposit_page.py (the page's PSBT, real wallet),
+                  test_page_e2e.py (the built page in Chromium)
+web/              the deposit page: src/ (deposit.js builds the PSBT, locate.js finds the asset, api.js, wallets.js,
+                  app.js), test/ (node --test), build.mjs -> site/
+site/             the built page, served by GitHub Pages; rebuild with npm --prefix web run build, never edit by hand
 scripts/          regtest-stand.sh: a local regtest node + ord + wallet + test rune
 docs/             this documentation
 ```
@@ -63,6 +71,7 @@ docs/             this documentation
 | PQSB (`github.com/EspressoSystems/PQSB`, path `pqai-btc-everything/implementation-app`) | making locks, finding spends | Pin the commit you tested. Research used commit `944bc932` (4 Dec 2026). |
 | Bitcoin Core | regtest node, broadcast | `-txindex` on regtest |
 | ord | inscribing, sending assets into a lock, verifying location | run with `--index-runes` |
+| mempool.space, Xverse API, UniSat open API | mainnet without a node (reliq and the page) | UniSat keyless is rate-limited and often refuses; Xverse's `/v2/address/<a>/ordinal-utxo` lists every UTXO with inscriptions and runes |
 
 On Windows everything runs inside WSL2 (Ubuntu 24.04 or later); PQSB's build expects Linux or macOS. With an NVIDIA GPU, install the CUDA toolkit inside WSL2 as PQSB's README describes so its GPU solver builds.
 

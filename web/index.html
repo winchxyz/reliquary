@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reliquary: inscriptions and runes into PQSB locks</title>
+<meta name="description" content="Move a Bitcoin inscription or rune into a PQSB lock (a P2WSH address spent with a hash-based one-time signature) and back out. Your machine holds the lock; your wallet makes the deposit.">
+<meta property="og:title" content="Reliquary">
+<meta property="og:description" content="Inscriptions and runes into PQSB locks, and back out.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='4' y='2' width='8' height='12' fill='%23f7931a'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css?v=__V__">
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <a class="mark" href="#">reliquary</a>
+  <nav>
+    <a href="#how">how</a>
+    <a href="#check">check a lock</a>
+    <a href="https://github.com/winchxyz/reliquary">source</a>
+  </nav>
+</header>
+
+<section id="landing">
+  <h1>Put an inscription or a rune into a PQSB lock. Take it out when you want.</h1>
+  <p class="lede">A PQSB lock is an ordinary Bitcoin address that can only be spent with a hash-based one-time signature, so no public key is on chain while your asset waits in it. Reliquary moves inscriptions and runes in and out without losing the sat or the balance.</p>
+
+  <div class="term">
+    <div class="bar"><span>reliq</span><span>__TRANSCRIPT_NOTE__</span></div>
+<pre>__TRANSCRIPT__</pre>
+  </div>
+
+  <h2 id="how">how it works</h2>
+  <ol class="steps">
+    <li><div><b>reliq in</b><p>On your machine. PQSB makes the lock, Reliquary encrypts it with your passphrase and makes you put a copy somewhere safe. Then it prints a link to this page.</p></div></li>
+    <li><div><b>deposit here</b><p>Connect UniSat or Xverse. The page finds the asset, builds one transaction (the asset plus a fee reserve into the lock), and your wallet signs it. The lock's secrets never touch this page.</p></div></li>
+    <li><div><b>reliq out</b><p>When you want it back: to any segwit address, or straight into a fresh lock. The fee comes out of the lock's own reserve, so the asset arrives intact.</p></div></li>
+  </ol>
+
+  <div class="warn">Experimental software on top of an experimental, unaudited scheme. Use something you can afford to lose. If you lose the lock file or the passphrase, the asset is gone for good.</div>
+
+  <h2>run it</h2>
+  <p>On Linux or macOS (on Windows, inside WSL2). No Bitcoin node needed: reliq reads mempool.space and the Xverse and UniSat indexers.</p>
+<pre class="block"><span class="c"># 1. PQSB, by Espresso Systems: clone it and build its solver (see its README)</span>
+git clone https://github.com/EspressoSystems/PQSB
+export PQSB_HOME=$PWD/PQSB/pqai-btc-everything/implementation-app
+
+<span class="c"># 2. reliq</span>
+git clone https://github.com/winchxyz/reliquary &amp;&amp; cd reliquary
+pip install .
+
+<span class="c"># 3. in: makes the lock, then prints the link to the deposit page</span>
+reliq in --asset &lt;inscription id | AMOUNT:RUNE&gt; --network mainnet --mainnet-i-understand
+
+<span class="c"># 4. out: to your wallet, or into a new lock</span>
+reliq out &lt;vault&gt; --to &lt;bc1q… | bc1p… | new-lock&gt; --mainnet-i-understand
+reliq list --check</pre>
+  <p>Signing a spend takes seconds on a GPU and a minute or two on a CPU at the default level (80). <a href="https://github.com/winchxyz/reliquary#readme">Full instructions</a>.</p>
+
+  <h2>limits</h2>
+  <ul class="plain">
+    <li><b>One lock, one deposit, one spend.</b> Never send anything to a lock address yourself: a second payment is stranded for good.</li>
+    <li><b>The fee reserve pays the moves.</b> Each move out costs about 1,089 vB. A 10,000 sat reserve covers about eight moves at 1 sat/vB, four at 2 sat/vB.</li>
+    <li><b>Runes move as a whole.</b> Whatever runes are in the lock leave together.</li>
+    <li><b>Segwit only.</b> Destinations are bc1q… or bc1p… addresses. BRC-20 and Alkanes are not supported.</li>
+    <li><b>Not quantum-proof Bitcoin.</b> PQSB's forgery bounds are classical and cover the window between broadcast and confirmation; pay a next-block fee when you move out.</li>
+  </ul>
+
+  <h2 id="check-form">check a lock</h2>
+  <p>See what a lock address holds and how many moves its reserve still pays for.</p>
+  <form class="row" id="check-go">
+    <input type="text" name="lock" placeholder="bc1q… (the lock address)" autocomplete="off" spellcheck="false">
+    <button type="submit">check</button>
+  </form>
+</section>
+
+<section id="app"></section>
+
+<footer>
+  PQSB is by <a href="https://github.com/EspressoSystems/PQSB">Espresso Systems</a>. Reliquary is an independent tool built on it, not affiliated with them.<br>
+  Apache-2.0 · <a href="https://github.com/winchxyz/reliquary">github.com/winchxyz/reliquary</a> · this page talks only to your wallet, mempool.space, Xverse and UniSat
+</footer>
+</div>
+<script src="app.js?v=__V__"></script>
+</body>
+</html>

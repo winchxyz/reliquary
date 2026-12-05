@@ -86,7 +86,7 @@ class DepositPage(Public):
                     "payment": self.payment_utxos(), "paymentAddress": self.ord.receive(),
                     "ordinalsAddress": self.ord.receive()}
             r = self.build(opts)
-            self.assertEqual(r["outputs"][0], {"address": lock, "value": reserve})
+            self.assertEqual(r["outputs"][0], {"address": lock, "value": reserve, "role": "lock"})
             self.deposit_txid, _ = self.sign_and_send(r["psbtBase64"])
         return go
 

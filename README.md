@@ -1,8 +1,10 @@
 # Reliquary
 
-Move Bitcoin inscriptions and runes into quantum-resistant PQSB locks, and back out.
+Move Bitcoin inscriptions and runes into PQSB locks, and back out.
 
-**Status: Stage 1 (MVP CLI), regtest only so far.** The five regtest tests pass; no mainnet round trip has been made yet. See [`docs/PLAN.md`](docs/PLAN.md).
+**Page: [winchxyz.github.io/reliquary](https://winchxyz.github.io/reliquary/)** · deposit with UniSat or Xverse, check a lock.
+
+**Status: Stage 1.** Every flow passes on regtest, including the page in a real browser. Mainnet works without a node; it is new, so start with something cheap. See [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Warning
 
@@ -39,10 +41,32 @@ reliq list [--check]                                                            
 
 Everything runs on Linux or macOS (on Windows, inside WSL2).
 
-1. Python 3.12+ and `pip install cryptography` (or `pip install .` in this folder, which also gives you the `reliq` command; otherwise use `python3 -m reliq`).
-2. Bitcoin Core with `-txindex`, and `ord` with `--index-runes`, its server running, and an ord wallet holding the asset.
-3. PQSB from [Espresso Systems](https://github.com/EspressoSystems/PQSB), with its solver built (`solver/build.sh`). Tested at commit `944bc932`.
-4. A config file at `~/.reliquary/config.json` (or `$RELIQ_HOME/config.json`) that says where those are. See [`reliq/config.py`](reliq/config.py) for every key; `scripts/regtest-stand.sh` writes one for a local regtest stand.
+1. Python 3.12+, then `pip install .` in this folder (gives you the `reliq` command; or use `python3 -m reliq` after `pip install cryptography`).
+2. PQSB from [Espresso Systems](https://github.com/EspressoSystems/PQSB), with its solver built (`solver/build.sh`; see their README). Tested at commit `944bc932`. Point `PQSB_HOME` at its `pqai-btc-everything/implementation-app` folder, or set `pqsb_home` in the config.
+3. For mainnet that is all: reliq reads [mempool.space](https://mempool.space) and the Xverse and UniSat indexers, and your own wallet makes the deposit on the page.
+4. Optional: your own Bitcoin Core (`-txindex`) and `ord` (`--index-runes`), with `"backend": "node", "indexer": "ord"` in `~/.reliquary/config.json`. regtest always uses them. See [`reliq/config.py`](reliq/config.py) for every key.
+
+## A round trip on mainnet
+
+```
+export PQSB_HOME=~/PQSB/pqai-btc-everything/implementation-app
+reliq in --asset <inscription id | AMOUNT:RUNE> --network mainnet --mainnet-i-understand
+```
+
+1. Choose a passphrase (twice). reliq makes the lock and writes `lock.enc`.
+2. Copy `lock.enc` off the machine; type `copied`.
+3. reliq prints the lock address and a link to the page. Open it, check the address matches the terminal, connect UniSat or Xverse, review, sign.
+4. reliq waits for the confirmation and checks with the indexers that the asset is in the lock. The vault is `funded`.
+
+Later:
+
+```
+reliq out <vault> --to <bc1q… | bc1p…> --mainnet-i-understand      # back to a wallet
+reliq out <vault> --to new-lock --mainnet-i-understand              # into a fresh lock
+reliq list --check
+```
+
+Keep `~/.reliquary` (it holds `lock.enc` and the vault state) and the passphrase. Either one alone is not enough to take the asset; both together are.
 
 ## A round trip on regtest
 
@@ -68,8 +92,17 @@ Mainnet needs `--mainnet-i-understand` on every command.
 
 ```
 python3 -m unittest tests.test_units                                   # offline
-RELIQ_TEST_STAND=~/.reliquary-stand/config.json python3 -m unittest tests.test_regtest -v
+npm --prefix web install && npm --prefix web test                      # the page's logic, offline
+export RELIQ_TEST_STAND=~/.reliquary-stand/config.json                  # a regtest stand (scripts/regtest-stand.sh)
+python3 -m unittest tests.test_regtest tests.test_public tests.test_deposit_page -v
+npm --prefix web run build                                             # site/, then the page in Chromium:
+PLAYWRIGHT_CORE=/path/to/playwright-core/index.mjs python3 -m unittest tests.test_page_e2e -v
+RELIQ_LIVE=1 python3 -m unittest tests.test_public.Live -v              # read-only checks against the real services
 ```
+
+## The page
+
+`web/` holds the source, `site/` the built page that GitHub Pages serves. `npm --prefix web run build` rebuilds it. The page talks only to your wallet, mempool.space, Xverse and UniSat; it never sees the lock's secrets.
 
 ## Docs
 

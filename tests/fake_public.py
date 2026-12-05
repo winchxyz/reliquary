@@ -4,7 +4,8 @@ Serves, in the shapes the real services return (checked against them on 4 Decemb
   /esplora/...   mempool.space / Esplora: block-height/0, blocks/tip/height, v1/fees/recommended,
                  address/<a>/utxo, tx/<id>, tx/<id>/hex, tx/<id>/outspend/<n>, POST tx
   /unisat/...    UniSat open API: v1/indexer/inscription/info/<id>, v1/indexer/runes/utxo/<txid>/<vout>/balance
-  /xverse/...    Xverse API: v1/ordinals/inscriptions/<id>
+  /xverse/...    Xverse API: v1/ordinals/inscriptions/<id>, v2/address/<a>/ordinal-utxo, v1/runes/<NAME>
+  /wallet/...    not a public service: a stand-in for a browser wallet (sign a PSBT with the stand's ord wallet)
 Only for tests. Start with FakePublic(cfg).start() -> base URL.
 """
 import json
@@ -22,6 +23,7 @@ class FakePublic:
         self.ord = Ord(cfg)
         self.server = None
         self.down = set()             # names of services to answer 503 (to test failures)
+        self.scan_lock = threading.Lock()
 
     def start(self):
         fake = self
@@ -49,7 +51,12 @@ class FakePublic:
             def do_POST(self):
                 n = int(self.headers.get("Content-Length", 0))
                 raw = self.rfile.read(n).decode().strip()
-                if self.path == "/esplora/tx" and "esplora" not in fake.down:
+                if self.path == "/wallet/sign":
+                    try:
+                        self._send(200, fake.wallet_sign(raw))
+                    except NodeError as e:
+                        self._send(400, {"error": str(e)})
+                elif self.path == "/esplora/tx" and "esplora" not in fake.down:
                     try:
                         self._send(200, fake.node.broadcast(raw), "text/plain")
                     except NodeError as e:
@@ -77,6 +84,8 @@ class FakePublic:
             return self.unisat(rest)
         if service == "xverse":
             return self.xverse(rest)
+        if service == "wallet":
+            return self.wallet(rest)
         return 404, "not found", "text/plain"
 
     def _tx_json(self, txid):
@@ -89,6 +98,21 @@ class FakePublic:
                                              "scriptpubkey_address": o["scriptPubKey"].get("address")}
                                             for o in t["vout"]], "status": status}
 
+    def _address_utxos(self, addr):
+        with self.scan_lock:   # bitcoind runs one scantxoutset at a time; the real service has no such limit
+            scanned = self.node.scan_address(addr)
+        out = [{"txid": u["txid"], "vout": u["vout"], "value": u["sats"], "status": {"confirmed": True}}
+               for u in scanned]
+        spent = set()
+        for txid in self.node.call("getrawmempool"):
+            t = self.node.call("getrawtransaction", txid, True)
+            spent |= {f"{i['txid']}:{i['vout']}" for i in t["vin"] if "txid" in i}
+            for o in t["vout"]:
+                if o["scriptPubKey"].get("address") == addr:
+                    out.append({"txid": txid, "vout": o["n"], "value": round(o["value"] * 100_000_000),
+                                "status": {"confirmed": False}})
+        return [u for u in out if f"{u['txid']}:{u['vout']}" not in spent]
+
     def esplora(self, p):
         if p == "/block-height/0":
             return 200, self.node.call("getblockhash", 0), "text/plain"
@@ -97,18 +121,14 @@ class FakePublic:
         if p == "/v1/fees/recommended":
             return 200, {"fastestFee": 1, "halfHourFee": 1, "hourFee": 1, "economyFee": 1, "minimumFee": 1}, \
                 "application/json"
+        m = re.fullmatch(r"/address/([a-z0-9]+)", p)
+        if m:
+            # tx_count stands in for Esplora's: here it counts the outputs the address has now (enough for tests)
+            n = len(self._address_utxos(m.group(1)))
+            return 200, {"address": m.group(1), "chain_stats": {"tx_count": n}, "mempool_stats": {"tx_count": 0}},                 "application/json"
         m = re.fullmatch(r"/address/([a-z0-9]+)/utxo", p)
         if m:
-            addr = m.group(1)
-            out = [{"txid": u["txid"], "vout": u["vout"], "value": u["sats"], "status": {"confirmed": True}}
-                   for u in self.node.scan_address(addr)]
-            for txid in self.node.call("getrawmempool"):
-                t = self.node.call("getrawtransaction", txid, True)
-                for o in t["vout"]:
-                    if o["scriptPubKey"].get("address") == addr:
-                        out.append({"txid": txid, "vout": o["n"], "value": round(o["value"] * 100_000_000),
-                                    "status": {"confirmed": False}})
-            return 200, out, "application/json"
+            return 200, self._address_utxos(m.group(1)), "application/json"
         m = re.fullmatch(r"/tx/([0-9a-f]{64})", p)
         if m:
             return 200, self._tx_json(m.group(1)), "application/json"
@@ -147,6 +167,32 @@ class FakePublic:
         return 404, "not found", "text/plain"
 
     def xverse(self, p):
+        m = re.fullmatch(r"/v2/address/([a-z0-9]+)/ordinal-utxo\?offset=(\d+)&limit=(\d+)", p)
+        if m:
+            utxos = self._address_utxos(m.group(1))
+            off, lim = int(m.group(2)), int(m.group(3))
+            results = []
+            for u in utxos[off:off + lim]:
+                d = self.ord.output(f"{u['txid']}:{u['vout']}") or {}
+                ranges = []
+                for iid in d.get("inscriptions") or []:
+                    loc = self.ord.inscription(iid)
+                    ranges.append({"offset": loc["offset"], "inscriptions": [{"id": iid}]})
+                runes = d.get("runes") or {}
+                runes = list(runes.items()) if isinstance(runes, dict) else runes
+                runes = [[k, {"amount": v["amount"], "divisibility": v.get("divisibility", 0),
+                              "rune_id": self.ord.get(f"/rune/{k.replace(chr(0x2022), '')}")["id"]}] for k, v in runes]
+                results.append({"txid": u["txid"], "vout": u["vout"], "value": u["value"],
+                                "block_height": 1 if u["status"]["confirmed"] else None,
+                                "sat_ranges": ranges, "runes": runes})
+            return 200, {"limit": lim, "offset": off, "total": len(utxos), "results": results}, "application/json"
+        m = re.fullmatch(r"/v1/runes/([A-Z]+)", p)
+        if m:
+            d = self.ord.get(f"/rune/{m.group(1)}", missing_ok=True)
+            if not d:
+                return 404, {"message": "not found"}, "application/json"
+            e = d["entry"]
+            return 200, {"id": d["id"], "entry": {"divisibility": e["divisibility"], "spaced_rune": e["spaced_rune"]}},                 "application/json"
         m = re.fullmatch(r"/v1/ordinals/inscriptions/([0-9a-f]{64}i\d+)", p)
         if m:
             loc = self.ord.inscription(m.group(1))
@@ -156,3 +202,22 @@ class FakePublic:
                          "offset": loc["offset"], "location": f"{loc['outpoint']}:{loc['offset']}"}, \
                 "application/json"
         return 404, "not found", "text/plain"
+
+    # ---------------------------------------------------------------- the stand-in browser wallet
+    def _wallet_node(self):
+        cfg = dict(self.node.cfg)
+        cfg["bitcoin_cli_args"] = self.node.cfg["bitcoin_cli_args"] + ["-rpcwallet=ord"]
+        return Node(cfg)
+
+    def wallet(self, p):
+        m = re.fullmatch(r"/account/([a-z0-9]+)", p)
+        if m:
+            info = self._wallet_node().call("getaddressinfo", m.group(1))
+            return 200, {"address": m.group(1), "publicKey": info.get("pubkey", "")}, "application/json"
+        return 404, "not found", "text/plain"
+
+    def wallet_sign(self, psbt_b64):
+        signed = self._wallet_node().call("walletprocesspsbt", psbt_b64, True, "ALL", True, True)
+        if not signed.get("complete"):
+            raise NodeError("the wallet could not sign every input")
+        return {"psbt": signed["psbt"]}
