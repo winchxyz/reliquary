@@ -1,0 +1,71 @@
+# Reliquary
+
+Open-source CLI that moves Bitcoin assets (inscriptions, runes, later BRC-20 and Alkanes) from ordinary addresses into quantum-safe PQSB locks and back out.
+
+Working name: `reliquary`, command `reliq`. Owner: Winch (github.com/winchxyz).
+
+## Where the project stands
+
+Stage 0 passed on regtest (4 December 2026, `docs/STAGE0-RESULTS.md`). Stage 1, the MVP CLI, is built and its five regtest tests pass; next is its gate in `docs/PLAN.md` (ten mainnet round trips with cheap assets, an outsider repeating one from the README). `docs/SPEC-MVP.md` describes what the code does; keep the two in step.
+
+Read before doing anything:
+
+1. `docs/RESEARCH.md` — how PQSB works and what it forces on us
+2. `docs/STAGE0.md` — the runbook for today
+3. `docs/SPEC-MVP.md` — what Stage 1 builds
+4. `docs/PLAN.md` — all stages and their exit gates
+5. `docs/DECISIONS.md` — what is decided and what is open
+
+## Hard rules
+
+These exist because a mistake here loses someone's asset permanently.
+
+1. **One lock, one deposit, one spend.** A PQSB lock is a one-time signature. Never build a second, different spend for a lock. Never send a second UTXO to a lock address. The tool must refuse both.
+2. **Back up before funding.** A lock's secrets must be encrypted, written to disk, read back and checked (the address re-derived from the decrypted file) before the lock address is shown to the user.
+3. **Never lose the asset to fees.** Before any spend, confirm the inscribed sat's offset inside the lock UTXO is lower than the output value after the fee. Refuse otherwise.
+4. **Verify with an indexer, not by assumption.** After every deposit and every spend, ask ord where the asset is. A step is done only when ord agrees.
+5. **Mainnet is opt-in and loud.** Default network is regtest. Mainnet needs an explicit flag and prints the "unaudited, experimental" warning every time.
+6. **Never log or print secrets.** Not the lock file, not the passphrase, not decrypted temp paths.
+7. **Do not vendor Espresso's code.** Their repository has no license file. We call their tool as an external program from a path the user provides (`PQSB_HOME`). Do not copy their source into this repo. See `docs/DECISIONS.md`.
+
+## How to work
+
+- A stage ends only when its gate in `docs/PLAN.md` is met. Do not start the next stage early.
+- Record every Stage 0 experiment in `docs/STAGE0-RESULTS.md`: command, output that matters, pass or fail. A failed experiment is a result; write it down and stop to discuss if it breaks an assumption in `docs/RESEARCH.md`.
+- Facts in `docs/RESEARCH.md` marked "not tested" are assumptions. When an experiment confirms or refutes one, update that file.
+- Check tool flags with `--help` before relying on them. `ord` changes between versions and the commands in these docs were written from memory of its CLI.
+- Run the tests with `python3 -m unittest` (no pytest). The regtest suite needs `RELIQ_TEST_STAND` or `tests/stand.json` (git-ignored).
+- The one-spend guard is our `meta.json`, never PQSB's `spent_by` (a restored backup has `spent_by: null`). Never pass PQSB's hidden `--force`.
+- Prefer small, boring code. Python 3.12+, standard library where possible. One dependency is expected: `cryptography` for secret encryption.
+- Tests run against regtest. Anything touching money paths gets a regtest test before it gets a mainnet run.
+
+## Layout
+
+```
+reliq/            the package
+  cli.py          argument parsing, the three commands
+  vault.py        vault folders, state, encrypted lock files
+  pqsb.py         thin wrapper that shells out to PQSB_HOME (python3 -m qsb2 ...)
+  ordx.py         ord wallet and ord server calls
+  btc.py          bitcoin-cli / RPC calls, fee estimation
+  checks.py       the hard rules above, as functions that raise
+  addr.py         bech32/bech32m and the P2WSH address of a script (backup check)
+  config.py       where the external tools are ($RELIQ_HOME/config.json)
+tests/            test_units.py (offline), test_regtest.py (SPEC tests 1-5)
+scripts/          regtest-stand.sh: a local regtest node + ord + wallet + test rune
+docs/             this documentation
+```
+
+## External tools
+
+| Tool | Used for | Notes |
+|---|---|---|
+| PQSB (`github.com/EspressoSystems/PQSB`, path `pqai-btc-everything/implementation-app`) | making locks, finding spends | Pin the commit you tested. Research used commit `944bc932` (4 Dec 2026). |
+| Bitcoin Core | regtest node, broadcast | `-txindex` on regtest |
+| ord | inscribing, sending assets into a lock, verifying location | run with `--index-runes` |
+
+On Windows everything runs inside WSL2 (Ubuntu 24.04 or later); PQSB's build expects Linux or macOS. With an NVIDIA GPU, install the CUDA toolkit inside WSL2 as PQSB's README describes so its GPU solver builds.
+
+## Language
+
+Code, comments, README and docs are in English (public repo). Talk to Winch in Russian.
