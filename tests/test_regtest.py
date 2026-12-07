@@ -35,8 +35,8 @@ def stand_available():
     return os.path.exists(STAND)
 
 
-@unittest.skipUnless(stand_available(), f"no regtest stand config at {STAND}")
-class Regtest(unittest.TestCase):
+class StandCase(unittest.TestCase):
+    """The stand and the helpers; tests/test_market.py uses them too."""
     @classmethod
     def setUpClass(cls):
         with open(STAND) as f:
@@ -145,6 +145,9 @@ class Regtest(unittest.TestCase):
     def where(self, iid):
         return self.ord.inscription(iid)
 
+
+@unittest.skipUnless(stand_available(), f"no regtest stand config at {STAND}")
+class Regtest(StandCase):
     # ---------------------------------------------------------------- test 1
     def test_1_inscription_wallet_lock_lock_wallet(self):
         iid = self.inscribe("reliquary test 1")

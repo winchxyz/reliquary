@@ -88,6 +88,19 @@ class FakePublic:
             return self.wallet(rest)
         return 404, "not found", "text/plain"
 
+    def _spender(self, txid, vout):
+        """Esplora names the spending transaction; the node finds it in the mempool or the last blocks."""
+        r = self.node.call("gettxspendingprevout", [{"txid": txid, "vout": vout}])
+        if r and r[0].get("spendingtxid"):
+            return {"txid": r[0]["spendingtxid"]}
+        h = self.node.height()
+        for height in range(h, max(0, h - 50), -1):
+            block = self.node.call("getblock", self.node.call("getblockhash", height), 2)
+            for t in block["tx"]:
+                if any(i.get("txid") == txid and i.get("vout") == vout for i in t["vin"]):
+                    return {"txid": t["txid"], "status": {"confirmed": True, "block_height": height}}
+        return {}
+
     def _tx_json(self, txid):
         t = self.node.call("getrawtransaction", txid, True)
         status = {"confirmed": False}
@@ -95,6 +108,7 @@ class FakePublic:
             h = self.node.call("getblockheader", t["blockhash"])["height"]
             status = {"confirmed": True, "block_height": h, "block_hash": t["blockhash"]}
         return {"txid": t["txid"], "vout": [{"value": round(o["value"] * 100_000_000),
+                                             "scriptpubkey": o["scriptPubKey"]["hex"],
                                              "scriptpubkey_address": o["scriptPubKey"].get("address")}
                                             for o in t["vout"]], "status": status}
 
@@ -138,7 +152,9 @@ class FakePublic:
         m = re.fullmatch(r"/tx/([0-9a-f]{64})/outspend/(\d+)", p)
         if m:
             o = self.node.call("gettxout", m.group(1), int(m.group(2)), True)
-            return 200, {"spent": not o}, "application/json"
+            if o:
+                return 200, {"spent": False}, "application/json"
+            return 200, {"spent": True, **self._spender(m.group(1), int(m.group(2)))}, "application/json"
         return 404, "not found", "text/plain"
 
     def unisat(self, p):
@@ -217,6 +233,10 @@ class FakePublic:
         return 404, "not found", "text/plain"
 
     def wallet_sign(self, psbt_b64):
+        # a market offer asks for SIGHASH_SINGLE in the PSBT (and leaves the seller's input to the seller)
+        hashes = {i.get("sighash") for i in self.node.call("decodepsbt", psbt_b64)["inputs"]} - {None}
+        if hashes == {"SINGLE"}:
+            return {"psbt": self._wallet_node().call("walletprocesspsbt", psbt_b64, True, "SINGLE", True, True)["psbt"]}
         signed = self._wallet_node().call("walletprocesspsbt", psbt_b64, True, "ALL", True, True)
         if not signed.get("complete"):
             raise NodeError("the wallet could not sign every input")

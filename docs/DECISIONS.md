@@ -34,6 +34,9 @@ Add a dated line when something is decided or reversed. Keep the reason.
 | 2026-12-07 | Tested PQSB commit is `4fac166` (MIT); `944bc932` stays for locks already made with it | 44 tests on regtest pass; the old checkout is not updated while a mainnet lock made with it is in use |
 | 2026-12-07 | The marketplace's PQSB changes live in our fork, winchxyz/PQSB branch `market` (solver mode 9, `p2wsh sign-deal`) | Winch chose a fork over asking upstream; PQSB is MIT |
 | 2026-12-07 | No servers of ours: listings and offers on public Nostr relays, the page on GitHub Pages | Winch does not want to pay for or run servers |
+| 2026-12-07 | Listings are NIP-99 (kind 30402) signed by reliq's own Nostr key; offers are kind 8580 events signed by a throwaway key, content = the deal's raw hex | The seller's reliq can find offers by the listing's coordinate; a buyer needs no Nostr identity |
+| 2026-12-07 | The buyer's reliq makes the new lock first (`reliq market buy`); the page only builds and signs the offer | The buyer's lock secrets never touch the page, as with deposits |
+| 2026-12-07 | Market fee: placeholder 1% (min 1,000 sat), no address, so mainnet refuses | Winch sets the address and size before the market opens |
 
 ## Open
 

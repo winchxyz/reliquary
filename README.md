@@ -104,6 +104,13 @@ RELIQ_LIVE=1 python3 -m unittest tests.test_public.Live -v              # read-o
 
 `web/` holds the source, `site/` the built page that GitHub Pages serves. `npm --prefix web run build` rebuilds it. The page talks only to your wallet, mempool.space, Xverse and UniSat; it never sees the lock's secrets.
 
+## The market
+
+Locked inscriptions can be sold peer to peer: the inscription moves from the seller's lock straight into a new lock
+of the buyer's in one transaction that also pays the seller. Listings and offers sit on public Nostr relays; there is
+no server. `reliq market sell / offers / accept / unlist / buy`, and the page's `#market` and `#buy`. It needs the
+winchxyz fork of PQSB (`pqsb_market_home`). Closed on mainnet for now. See [`docs/MARKETPLACE.md`](docs/MARKETPLACE.md).
+
 ## Docs
 
 - [`docs/RESEARCH.md`](docs/RESEARCH.md) — how PQSB works and what follows from it
@@ -111,6 +118,7 @@ RELIQ_LIVE=1 python3 -m unittest tests.test_public.Live -v              # read-o
 - [`docs/SPEC-MVP.md`](docs/SPEC-MVP.md) — the first release, step by step
 - [`docs/PLAN.md`](docs/PLAN.md) — stages, gates, risks
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — decided and open
+- [`docs/MARKETPLACE.md`](docs/MARKETPLACE.md) — the peer-to-peer market
 
 ## Credits
 

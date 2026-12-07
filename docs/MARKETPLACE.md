@@ -1,10 +1,51 @@
-# Marketplace: research (stage 2)
+# Marketplace
 
-Status: design, the sighash experiment, and the PQSB side done in our fork (a deal mined on regtest). The page, Nostr and `reliq market` are not built.
+Status: built and tested on regtest (`reliq market`, the page's `#market` and `#buy`, Nostr). Inscriptions only.
+**Closed on mainnet** until the fee address and size are set (`FEE_ADDRESS` in `reliq/market.py` and
+`web/src/market.js`); both refuse until then. Not yet checked: that UniSat and Xverse sign `SIGHASH_SINGLE` on
+mainnet.
 
 Goal: holders trade locked inscriptions and runes with each other. The asset goes from the seller's lock straight
 into the buyer's new lock in one transaction. We hold nothing and run no server. Our fee is one output of that
 transaction.
+
+## Using it
+
+The seller (the lock's owner, with reliq and the PQSB fork):
+
+```
+reliq market sell <vault> --price <sats> --payout <address>    # publishes the listing to the relays
+reliq market offers <vault>                                    # every offer, checked against the chain
+reliq market accept <vault> <offer id>                         # the lock signs that deal; broadcast; wait
+reliq market unlist <vault>                                    # mark the listing withdrawn
+```
+
+The buyer:
+
+```
+reliq market buy <listing id>      # makes the buyer's new lock (backup, as for reliq in), prints the page link
+```
+
+On the page (`#buy?…`) the buyer checks the new lock address against the terminal, connects UniSat or Xverse, and
+signs an offer. The page publishes it to the relays and waits; the buyer's reliq waits for the deal to confirm and
+marks the new vault funded. Until the seller accepts, the page can withdraw the offer (it spends the buyer's two
+inputs back to the wallet). `#market` lists what is for sale.
+
+Configuration (`$RELIQ_HOME/config.json`): `pqsb_market_home` is the fork's `implementation-app` folder (default
+`pqsb_home`); `market_relays` replaces the default relays; on regtest only, `market_fee_address`.
+
+What the seller's reliq checks before the passphrase is asked (`reliq/market.py`, `check_deal`): three inputs and
+five outputs in the layout below; version 2, locktime 0, no time-locked sequences; input 1 is this vault's outpoint
+and unsigned; output 1 pays the price to the payout address, output 3 at least the fee to the fee address, output 4
+is the 8-byte nonce; output 0 is big enough for the inscription to land in it; the buyer's two signatures are valid
+`SIGHASH_SINGLE` signatures (P2TR key path, P2WPKH or P2SH-P2WPKH) over those prevouts; the buyer's inputs are
+confirmed and unspent; the miner fee is at least 1 sat/vB once the lock's witness is in. Right before the lock signs
+it checks the buyer's inputs again; after signing, that the signed deal is the offer with only the lock's witness and
+the nonce filled in.
+
+Tests: `tests/test_market.py` on regtest (an offer from a Core wallet; one built by `web/src/market.js`; the whole
+buy page in Chromium with a stand-in wallet), the `check_deal` refusals offline in `tests/test_units.py`, and
+`web/test/market.test.mjs`.
 
 ## Why an ordinary ordinals marketplace does not work here
 
@@ -88,8 +129,11 @@ How it was checked:
 ## Without any server
 
 - **Listings and offers go on Nostr.** Nostr has public relays and costs nothing to run. A listing is a NIP-99
-  classified (kind 30402) [verify]: the lock address, the asset, the price, and the seller's Nostr key. An offer is
-  the buyer's signed PSBT, sent to the seller (NIP-17 direct message) or published.
+  classified (kind 30402, replaceable by its `d` tag, the lock address) signed by a key reliq keeps in
+  `$RELIQ_HOME/nostr.key`: the asset, the outpoint, value, offset, level, price, payout and fee. An offer is a kind
+  8580 event (ours) with an `a` tag naming the listing, signed by a throwaway key the page makes; its content is the
+  deal as raw hex, the buyer's two inputs signed and the lock's input empty. Default relays: relay.damus.io, nos.lol,
+  relay.primal.net, relay.nostr.band. Every event read back is checked (id and signature).
 - **The page stays on GitHub Pages.** It reads relays over WebSocket, and the buyer signs with UniSat or Xverse
   (`signPsbt` with `SIGHASH_SINGLE` on inputs 0 and 2; whether Xverse honours a PSBT input's sighash is [verify]).
 - **The seller signs in the terminal.** Something like `reliq market accept <offer>`: it checks the offer (the buyer's
@@ -109,12 +153,19 @@ How it was checked:
   owner can complete the deal, but it is spam. Possible proof of ownership: a BIP-322 message signed by the wallet
   that funded the lock.
 - **The seller must be online to accept.** Offers wait on the relays until the seller runs `reliq`.
+- **A failed deal leaves a lock that has signed once.** If the buyer's inputs are spent between the check and the
+  broadcast, the node refuses the deal; reliq says so and leaves the vault spent-pending. The asset is still in the
+  lock, and its next spend reveals a second set of openings. Move it to a fresh lock at once (`reliq out` cannot
+  yet; a recovery command is open).
 
 ## Open
 
 1. ~~PQSB changes upstream or in a fork~~: our fork, decided 2026-12-07 (above).
 2. Whether Xverse and UniSat sign `SIGHASH_SINGLE` taproot inputs through `signPsbt`; test on mainnet with a few
    hundred sats.
-3. The fee size and the address it goes to.
+3. The fee size and the address it goes to. Placeholders: 1% of the price, at least 1,000 sat; no address, so the
+   market refuses on mainnet.
+5. Recovery after a failed deal (above): a `reliq out --after-failed-deal` that moves the asset to a fresh lock.
+6. Proof that a listing's seller owns the lock (BIP-322 by the funding wallet), against spam listings.
 4. Runes deals: the same layout plus a runestone that sends the balance to output 0. That makes two `OP_RETURN`
    outputs; Bitcoin Core relays that since version 30, but whether enough of the network runs it is [verify].

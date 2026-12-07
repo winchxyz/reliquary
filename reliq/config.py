@@ -53,6 +53,11 @@ DEFAULTS = {
     "page_url": "https://winchxyz.github.io/reliquary/",
     "index_timeout": None,
     "deposit_timeout": 6 * 3600,
+    # the market (docs/MARKETPLACE.md): the PQSB fork that signs deals (default pqsb_home), the Nostr relays
+    # (default nostr.DEFAULT_RELAYS), and on regtest only a fee address for tests
+    "pqsb_market_home": None,
+    "market_relays": None,
+    "market_fee_address": None,
 }
 
 ENV = {
@@ -82,7 +87,9 @@ def load(home, network):
             cfg[key] = os.environ[var]
     if network != "regtest":
         cfg["mine_to"] = None             # never mine anywhere but regtest
-    for k in ("pqsb_home", "bitcoin_cli", "ord"):
+    if network != "regtest":
+        cfg["market_fee_address"] = None   # the fee address is a constant everywhere but regtest
+    for k in ("pqsb_home", "pqsb_market_home", "bitcoin_cli", "ord"):
         if cfg.get(k):
             cfg[k] = os.path.expanduser(cfg[k])
     cfg["network"] = network

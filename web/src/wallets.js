@@ -1,7 +1,11 @@
 // UniSat and Xverse, behind one small interface:
 //
 //   connect(network) -> { payment: { address, publicKey }, ordinals: { address, publicKey } }
-//   sign(psbtBase64, inputs: [{ index, address }]) -> signed PSBT (base64), inputs finalized or not
+//   sign(psbtBase64, inputs: [{ index, address, sighash? }]) -> signed PSBT (base64), inputs finalized or not
+//
+// sighash: the market's offers sign SIGHASH_SINGLE (3). UniSat takes it per input (toSignInputs sighashTypes);
+// Xverse reads it from the PSBT's own sighash field [verify on mainnet with a small offer]. Either way the page
+// reads the signature's sighash byte back and refuses an offer signed any other way (market.js checkSighashes).
 //
 // Nothing here sees a private key: the wallet signs, the page only builds and checks.
 import { base64, hex } from "@scure/base";
@@ -35,7 +39,7 @@ export const WALLETS = {
     async sign(psbtBase64, inputs) {
       const signedHex = await window.unisat.signPsbt(hex.encode(base64.decode(psbtBase64)), {
         autoFinalized: true,
-        toSignInputs: inputs.map((i) => ({ index: i.index, address: i.address })),
+        toSignInputs: inputs.map((i) => ({ index: i.index, address: i.address, ...(i.sighash ? { sighashTypes: [i.sighash] } : {}) })),
       });
       return base64.encode(hex.decode(signedHex));
     },

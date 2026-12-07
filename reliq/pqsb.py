@@ -1,6 +1,7 @@
 """PQSB as an external program: `python3 -m qsb2 ...` run inside $PQSB_HOME.
 
-Espresso's repository has no license, so nothing of theirs is imported or copied here (CLAUDE.md rule 7).
+Nothing of PQSB is imported or copied here (CLAUDE.md rule 7). Deals (`sign_deal`) need the winchxyz fork
+(branch `market`); point pqsb_market_home at it, or pqsb_home if it is the fork.
 Their output names the temporary lock path; every message we pass on is scrubbed of it first.
 """
 import os
@@ -11,6 +12,7 @@ from .checks import Refusal, check_no_force
 
 NETWORK = {"mainnet": "main", "testnet": "test", "signet": "signet", "regtest": "regtest"}
 FUND_RE = re.compile(r"^fund once: ([a-z0-9]+)$", re.M)
+DEAL_RE = re.compile(r": deal ([0-9a-f]{64})\. Broadcast it from your own node\.$", re.M)
 SPEND_RE = re.compile(r": spend ([0-9a-f]{64})\. Broadcast it from your own node\.$", re.M)
 CHECKS_RE = re.compile(r"^model: (?P<model>[^;]*); consensus library: (?P<cons>[^;]*); relay rules: (?P<relay>[^;]*); "
                        r"vsize (?P<vsize>[0-9,]+)$", re.M)
@@ -21,8 +23,8 @@ class PqsbError(Refusal):
 
 
 class Pqsb:
-    def __init__(self, cfg):
-        self.home = cfg.get("pqsb_home")
+    def __init__(self, cfg, market=False):
+        self.home = (cfg.get("pqsb_market_home") or cfg.get("pqsb_home")) if market else cfg.get("pqsb_home")
         self.python = cfg.get("pqsb_python") or "python3"
         self.extra_env = cfg.get("pqsb_env") or {}
         if not self.home or not os.path.isdir(os.path.join(self.home, "qsb2")):
@@ -79,6 +81,35 @@ class Pqsb:
             raise PqsbError(f"PQSB's own checks did not all pass: {checks}")
         hex_path = os.path.splitext(lock_path)[0] + ".spend.hex"
         with open(hex_path) as f:
+            raw = f.read().strip()
+        if not re.fullmatch(r"[0-9a-f]+", raw):
+            raise PqsbError("PQSB's spend.hex is not hex")
+        return raw, m[0], checks
+
+
+    def check_deals(self):
+        """Refuse unless this PQSB has the fork's `p2wsh sign-deal`."""
+        code, out, err = self._run(["p2wsh", "sign-deal", "--help"])
+        if code != 0 or "--input" not in out:
+            raise PqsbError("this PQSB cannot sign deals: the market needs the winchxyz fork of PQSB (branch market). "
+                            "Set pqsb_market_home in config.json to its implementation-app folder.")
+
+    def sign_deal(self, lock_path, deal_path, index, amount, funding_path):
+        """The lock's signature in a deal (fork: p2wsh sign-deal). Returns (raw hex, txid, checks dict)."""
+        tmp = os.path.dirname(lock_path)
+        args = ["p2wsh", "sign-deal", lock_path, "--tx", deal_path, "--input", str(index), "--amount", str(amount),
+                "--funding", funding_path]
+        code, out, err = self._run(args, scrub=(tmp,))
+        if code != 0:
+            raise PqsbError(f"PQSB p2wsh sign-deal refused or failed: {_tail(err or out)}")
+        m = DEAL_RE.findall(out)
+        c = CHECKS_RE.search(out)
+        if len(m) != 1 or not c:
+            raise PqsbError("PQSB p2wsh sign-deal: output not in the expected format; not using it")
+        checks = {k: v.strip() for k, v in c.groupdict().items()}
+        if checks["model"] != "accepted" or checks["relay"] != "all hold" or checks["cons"] not in ("accepted", "not built"):
+            raise PqsbError(f"PQSB's own checks did not all pass: {checks}")
+        with open(os.path.splitext(lock_path)[0] + ".spend.hex") as f:
             raw = f.read().strip()
         if not re.fullmatch(r"[0-9a-f]+", raw):
             raise PqsbError("PQSB's spend.hex is not hex")

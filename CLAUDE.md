@@ -6,7 +6,7 @@ Working name: `reliquary`, command `reliq`. Owner: Winch (github.com/winchxyz).
 
 ## Where the project stands
 
-Stage 0 passed on regtest (4 December 2026, `docs/STAGE0-RESULTS.md`). Stage 1, the MVP CLI, is built and its regtest tests pass. Since 5 December 2026 mainnet runs without a node (mempool.space + the Xverse and UniSat indexers) and the deposit is made by the user's wallet on the page (`web/` → `site/`, GitHub Pages). Next is the gate in `docs/PLAN.md` (ten mainnet round trips with cheap assets, an outsider repeating one from the README). `docs/SPEC-MVP.md` describes what the code does; keep the two in step.
+Stage 0 passed on regtest (4 December 2026, `docs/STAGE0-RESULTS.md`). Stage 1, the MVP CLI, is built and its regtest tests pass. Since 5 December 2026 mainnet runs without a node (mempool.space + the Xverse and UniSat indexers) and the deposit is made by the user's wallet on the page (`web/` → `site/`, GitHub Pages). On 7 December 2026 the peer-to-peer market was built and tested on regtest (`reliq market`, the page's `#market` and `#buy`, Nostr relays, `docs/MARKETPLACE.md`); it stays closed on mainnet until the fee address is set. Next is the gate in `docs/PLAN.md` (ten mainnet round trips with cheap assets, an outsider repeating one from the README). `docs/SPEC-MVP.md` describes what the code does; keep the two in step.
 
 Read before doing anything:
 
@@ -43,7 +43,7 @@ These exist because a mistake here loses someone's asset permanently.
 
 ```
 reliq/            the package
-  cli.py          argument parsing, the three commands
+  cli.py          argument parsing, in / out / list / market
   vault.py        vault folders, state, encrypted lock files
   pqsb.py         thin wrapper that shells out to PQSB_HOME (python3 -m qsb2 ...)
   ordx.py         ord wallet and ord server calls
@@ -54,11 +54,17 @@ reliq/            the package
   chain.py        the chain: bitcoin-cli (NodeChain) or mempool.space's Esplora API (EsploraChain)
   indexer.py      where an asset is: ord (OrdIndexer) or UniSat + Xverse (PublicIndexer)
   tx.py           raw transaction parsing (the public backend checks what it fetches)
+  market.py       the market: listing tags, offers, check_deal (what the seller's reliq checks before signing)
+  market_cli.py   reliq market sell / offers / accept / unlist / buy
+  rawtx.py        whole transactions with witnesses, BIP 143 and BIP 341 sighashes, the buyer's signature check
+  secp.py         secp256k1: BIP 340 Schnorr, ECDSA verify (pure Python, for Nostr and the buyer's signatures)
+  nostr.py        Nostr events and a minimal WebSocket client for public relays
 tests/            test_units.py (offline), test_regtest.py (SPEC tests 1-5), test_public.py (public backend,
                   fake_public.py plays the services), test_deposit_page.py (the page's PSBT, real wallet),
-                  test_page_e2e.py (the built page in Chromium)
-web/              the deposit page: src/ (deposit.js builds the PSBT, locate.js finds the asset, api.js, wallets.js,
-                  app.js), test/ (node --test), build.mjs -> site/
+                  test_page_e2e.py (the built page in Chromium), test_market.py (the market on regtest, with
+                  fake_relay.py as the Nostr relay and the PQSB fork)
+web/              the page: src/ (deposit.js builds the PSBT, locate.js finds the asset, api.js, wallets.js,
+                  market.js + marketui.js the market, ui.js, app.js), test/ (node --test), build.mjs -> site/
 site/             the built page, served by GitHub Pages; rebuild with npm --prefix web run build, never edit by hand
 scripts/          regtest-stand.sh: a local regtest node + ord + wallet + test rune
 docs/             this documentation
@@ -69,6 +75,7 @@ docs/             this documentation
 | Tool | Used for | Notes |
 |---|---|---|
 | PQSB (`github.com/EspressoSystems/PQSB`, path `pqai-btc-everything/implementation-app`) | making locks, finding spends | Pin the commit you tested. Research used `944bc932` (4 Dec 2026); all suites pass at `4fac166` (7 Dec 2026). |
+| PQSB fork (`github.com/winchxyz/PQSB`, branch `market`) | signing market deals (`p2wsh sign-deal`) | config key `pqsb_market_home`; reads locks made by `944bc932` and `4fac166` |
 | Bitcoin Core | regtest node, broadcast | `-txindex` on regtest |
 | ord | inscribing, sending assets into a lock, verifying location | run with `--index-runes` |
 | mempool.space, Xverse API, UniSat open API | mainnet without a node (reliq and the page) | UniSat keyless is rate-limited and often refuses; Xverse's `/v2/address/<a>/ordinal-utxo` lists every UTXO with inscriptions and runes |

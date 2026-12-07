@@ -1,4 +1,4 @@
-"""reliq in / out / list. See docs/SPEC-MVP.md for the steps each command takes and why."""
+"""reliq in / out / list / market. See docs/SPEC-MVP.md for the steps each command takes and why."""
 import argparse
 import getpass
 import json
@@ -213,6 +213,8 @@ def resume_in(ctx, v, args):
     if state == "backed-up":
         if v.meta.get("funding_from"):
             raise Refusal(f"vault {v.id} is the destination of vault {v.meta['funding_from']}; nothing to deposit")
+        if v.meta.get("deposit") == "deal":
+            raise Refusal(f"vault {v.id} is a market purchase: reliq market buy --resume {v.id}")
         est = ctx.chain.estimate_rate()
         rate = pick_rate(args.fee_rate, est, args.allow_slow, ctx.network)
         check_reserve(v.meta["reserve"], max(rate, est or 0))
@@ -431,6 +433,10 @@ def broadcast_and_finish(ctx, v, to):
     else:
         r = ctx.chain.test_accept(raw)
         if r is not None and not r["allowed"]:
+            if m.get("sale"):
+                raise Refusal(f"testmempoolaccept refused the deal: {r['reason']}. If the buyer spent their inputs, "
+                              "the deal can never confirm; the asset is still in the lock, which has signed once. "
+                              f"Vault {v.id} stays spent-pending; see docs/MARKETPLACE.md before moving it.")
             raise Refusal(f"testmempoolaccept refused the spend: {r['reason']}. Vault {v.id} stays "
                           f"spent-pending with the same transaction; run reliq out {v.id} again to retry.")
         ctx.chain.broadcast(raw)
@@ -440,7 +446,7 @@ def broadcast_and_finish(ctx, v, to):
     out_value = tx["vout"][0]["sats"]
     asset = m["asset"]
     offset = verify_asset_at(ctx, asset, dest_op, m["spend_to"],
-                             expect_offset=m["offset"] if asset["kind"] == "inscription" else None)
+                             expect_offset=m.get("spend_offset", m["offset"]) if asset["kind"] == "inscription" else None)
     v.save(state="spent", spend_outpoint=dest_op)
     say(f"spent: {asset_label(asset)} is in {dest_op} at {m['spend_to']} ({out_value:,} sat, offset {offset}), "
         "confirmed by the indexer")
@@ -451,6 +457,31 @@ def broadcast_and_finish(ctx, v, to):
         rate = m.get("spend_rate") or 1.0
         say(f"vault {dv.id} funded; hops left at {rate:g} sat/vB: {hops_left(out_value, offset, rate)}")
     return 0
+
+
+# ---------------------------------------------------------------- reliq market
+def cmd_market(args, home):
+    from . import market_cli as mc
+    home.acquire()
+    if args.mcmd == "buy":
+        if args.resume:
+            network = home.find(args.resume).network
+        elif not args.listing:
+            raise Refusal("give the listing to buy (or --resume VAULT)")
+        else:
+            network = args.network
+        ctx = Ctx(home, network, args.mainnet_i_understand)
+        return mc.cmd_buy(ctx, args, say, warn, make_lock, confirm_backup, wait_for_deposit, finish_funding,
+                          verify_asset_at, check_level)
+    v = home.find(args.vault)
+    ctx = Ctx(home, v.network, args.mainnet_i_understand)
+    if args.mcmd == "sell":
+        return mc.cmd_sell(ctx, v, args, say, verify_asset_at)
+    if args.mcmd == "offers":
+        return mc.cmd_offers(ctx, v, args, say)
+    if args.mcmd == "accept":
+        return mc.cmd_accept(ctx, v, args, say, warn, broadcast_and_finish)
+    return mc.cmd_unlist(ctx, v, args, say, warn)
 
 
 # ---------------------------------------------------------------- reliq list
@@ -554,6 +585,30 @@ def build_parser():
     o.add_argument("--to", help="destination address, or new-lock")
     common(o)
 
+    mk = sub.add_parser("market", help="sell a locked inscription, or buy one into a new lock")
+    ms = mk.add_subparsers(dest="mcmd", required=True)
+    s = ms.add_parser("sell", help="list a vault's inscription on the Nostr relays")
+    s.add_argument("vault")
+    s.add_argument("--price", type=int, help="in sats")
+    s.add_argument("--payout", help="the address the price is paid to")
+    s.add_argument("--mainnet-i-understand", action="store_true", help="required on mainnet")
+    s = ms.add_parser("offers", help="show a listing's offers and whether each passes every check")
+    s.add_argument("vault")
+    s.add_argument("--mainnet-i-understand", action="store_true", help="required on mainnet")
+    s = ms.add_parser("accept", help="sign one offer with the lock and broadcast the deal")
+    s.add_argument("vault")
+    s.add_argument("offer", nargs="?")
+    s.add_argument("--mainnet-i-understand", action="store_true", help="required on mainnet")
+    s = ms.add_parser("unlist", help="mark the listing withdrawn (or sold)")
+    s.add_argument("vault")
+    s.add_argument("--mainnet-i-understand", action="store_true", help="required on mainnet")
+    s = ms.add_parser("buy", help="make a new lock and the page link to buy a listing into it")
+    s.add_argument("listing", nargs="?", help="the listing's id, or 30402:<pubkey>:<lock address>")
+    s.add_argument("--network", default="regtest", choices=("regtest", "signet", "testnet", "mainnet"))
+    s.add_argument("--resume", metavar="VAULT", help="keep waiting for a purchase's deal")
+    s.add_argument("--level", type=int, default=None, help=f"PQSB level of your new lock (default {DEFAULT_LEVEL})")
+    s.add_argument("--mainnet-i-understand", action="store_true", help="required on mainnet")
+
     lst = sub.add_parser("list", help="show vaults")
     lst.add_argument("--network", default=None, choices=("regtest", "signet", "testnet", "mainnet"))
     lst.add_argument("--check", action="store_true", help="compare each vault with the chain and the indexer")
@@ -568,6 +623,8 @@ def main(argv=None):
             return cmd_in(args, home)
         if args.cmd == "out":
             return cmd_out(args, home)
+        if args.cmd == "market":
+            return cmd_market(args, home)
         return cmd_list(args, home)
     except Refusal as e:
         print(f"refused: {e}", file=sys.stderr, flush=True)

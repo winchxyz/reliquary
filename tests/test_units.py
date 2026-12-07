@@ -274,5 +274,140 @@ class TestVault(unittest.TestCase):
             other.acquire()
 
 
+# ---------------------------------------------------------------- the market (offline)
+import secrets  # noqa: E402
+from reliq import market, nostr, rawtx, secp  # noqa: E402
+
+REGTEST_LOCK = "bcrt1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qzf4jry"   # any P2WSH
+
+
+def _p2tr(seckey):
+    return b"\x51\x20" + secp.xonly_pub(seckey)
+
+
+class TestMarketConstants(unittest.TestCase):
+    def test_fee_constants_match_the_page(self):
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "src", "market.js"),
+                  encoding="utf-8") as f:
+            js = f.read()
+        import re
+        num = lambda name: int(re.search(rf"export const {name} = ([\d_]+);", js).group(1).replace("_", ""))
+        self.assertEqual((num("FEE_BPS"), num("FEE_MIN")), (market.FEE_BPS, market.FEE_MIN))
+        self.assertEqual((num("LISTING_KIND"), num("OFFER_KIND")), (market.LISTING_KIND, market.OFFER_KIND))
+        self.assertIn('export const FEE_ADDRESS = { mainnet: null', js)
+        self.assertIsNone(market.FEE_ADDRESS["mainnet"])
+
+    def test_fee(self):
+        self.assertEqual(market.market_fee(20_000), 1_000)
+        self.assertEqual(market.market_fee(500_000), 5_000)
+        self.assertEqual(market.market_fee(123_456), 1_234)
+
+    def test_no_fee_address_refuses(self):
+        with self.assertRaises(Refusal):
+            market.fee_address({"network": "mainnet"})
+        with self.assertRaises(Refusal):                       # the config cannot set one off regtest
+            market.fee_address({"network": "mainnet", "market_fee_address": "bc1q..."})
+
+
+class TestSecpNostr(unittest.TestCase):
+    def test_bip340_vector_0(self):
+        sk = (3).to_bytes(32, "big")
+        self.assertEqual(secp.xonly_pub(sk).hex().upper(),
+                         "F9308A019258C31049344F85F89D5229B531C845836F99B08601F113BCE036F9")
+        sig = secp.schnorr_sign(b"\0" * 32, sk, aux=b"\0" * 32)
+        self.assertEqual(sig.hex().upper(),
+                         "E907831F80848D1069A5371B402410364BDF1C5F8307B0084C55F1CE2DCA8215"
+                         "25F66A4A85EA8B71E482A74F382D2CE5EBEEE8FDB2172F477DF4900D310536C0")
+        self.assertTrue(secp.schnorr_verify(b"\0" * 32, secp.xonly_pub(sk), sig))
+
+    def test_event_sign_and_tamper(self):
+        ev = nostr.sign_event(secrets.token_bytes(32), market.OFFER_KIND, [["a", "x"]], "{}")
+        self.assertTrue(nostr.valid_event(ev))
+        self.assertFalse(nostr.valid_event(dict(ev, content="{ }")))
+        self.assertFalse(nostr.valid_event(dict(ev, tags=[["a", "y"]])))
+
+
+class TestCheckDeal(unittest.TestCase):
+    """A synthetic deal: taproot buyer keys signing SIGHASH_SINGLE, a fake chain answering lookups."""
+
+    def setUp(self):
+        self.pad_sk, self.pay_sk = secrets.token_bytes(32), secrets.token_bytes(32)
+        self.fee_addr = "bcrt1qft5p2uhsdcdc3l2ua4ap5qqfg4pjaqlp250x7us7a8qqhrxrxfsqseac85"
+        self.payout = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080"
+        self.meta = {"outpoint": "aa" * 32 + ":0", "value": 10_000, "offset": 0, "address": REGTEST_LOCK,
+                     "asset": {"kind": "inscription", "id": "bb" * 32 + "i0"}}
+        self.prev = {("11" * 32, 0): (600, _p2tr(self.pad_sk)), ("22" * 32, 1): (60_000, _p2tr(self.pay_sk))}
+        self.spent, self.unconfirmed = set(), set()
+
+    def deal(self, price=20_000, fee=1_000, change=36_000, hashtype=rawtx.SIGHASH_SINGLE, locktime=0, sign=True):
+        t = rawtx.Tx(2, [rawtx.TxIn("11" * 32, 0, sequence=0xFFFFFFFD), rawtx.TxIn("aa" * 32, 0, sequence=0xFFFFFFFD),
+                         rawtx.TxIn("22" * 32, 1, sequence=0xFFFFFFFD)],
+                     [(10_600, market.spk_of(REGTEST_LOCK)), (price, market.spk_of(self.payout)), (change, _p2tr(self.pay_sk)),
+                      (fee, market.spk_of(self.fee_addr)), (0, b"\x6a\x08" + b"\0" * 8)], locktime)
+        if sign:
+            self.sign(t, hashtype)
+        return t
+
+    def sign(self, t, hashtype=rawtx.SIGHASH_SINGLE):
+        prevouts = [self.prev[("11" * 32, 0)], (10_000, market.spk_of(REGTEST_LOCK)), self.prev[("22" * 32, 1)]]
+        for k, sk in ((0, self.pad_sk), (2, self.pay_sk)):
+            msg = t.sighash_taproot(k, prevouts, hashtype)
+            t.inputs[k].witness = [secp.schnorr_sign(msg, sk) + bytes([hashtype])]
+
+    def check(self, t, price=20_000):
+        return market.check_deal(t, network="regtest", meta=self.meta, price=price, payout=self.payout,
+                                 fee_addr=self.fee_addr, prevout_of=lambda a, b: self.prev.get((a, b)),
+                                 unspent=lambda a, b: (a, b) not in self.spent, confirmed=lambda a: a not in self.unconfirmed)
+
+    def refused(self, t, words):
+        with self.assertRaises(market.DealRefused) as cm:
+            self.check(t)
+        self.assertIn(words, str(cm.exception))
+
+    def test_good_deal(self):
+        s = self.check(self.deal())
+        self.assertEqual((s["padding"], s["offset_after"], s["fee"]), (600, 600, 1_000))
+        self.assertGreaterEqual(s["rate"], 1)
+
+    def test_nonce_change_keeps_the_buyer_signatures(self):
+        t = self.deal()
+        t.outputs[4] = (0, b"\x6a\x08" + b"\x5a" * 8)
+        self.check(t)
+
+    def test_refusals(self):
+        self.refused(self.deal(price=19_999), "output 1")
+        self.refused(self.deal(fee=999), "market fee")
+        self.refused(self.deal(hashtype=rawtx.SIGHASH_ALL), "sighash type")
+        self.refused(self.deal(locktime=1), "locktime")
+        self.refused(self.deal(change=60_000 - 20_000 - 1_000 - 500), "miner fee")
+        t = self.deal()
+        t.outputs[2] = (t.outputs[2][0] - 1, t.outputs[2][1])            # the seller edits the buyer's change
+        self.refused(t, "bad taproot signature")
+        t = self.deal()
+        t.inputs[1].witness = [b"\x01"]
+        self.refused(t, "already signed")
+        t = self.deal()
+        t.outputs[4] = (0, b"\x6a\x04" + b"\0" * 4)
+        self.refused(t, "nonce")
+        self.spent.add(("22" * 32, 1))
+        self.refused(self.deal(), "already spent")
+        self.spent.clear()
+        self.unconfirmed.add("11" * 32)
+        self.refused(self.deal(), "not confirmed")
+
+    def test_same_deal(self):
+        offer = self.deal()
+        signed = rawtx.Tx.from_hex(offer.hex())
+        signed.inputs[1].witness = [b"\x01", b"\x02"]
+        signed.outputs[4] = (0, b"\x6a\x08" + b"\x77" * 8)
+        self.assertTrue(market.same_deal(offer, signed))
+        signed.outputs[1] = (signed.outputs[1][0] - 1, signed.outputs[1][1])
+        self.assertFalse(market.same_deal(offer, signed))
+
+    def test_tx_round_trip(self):
+        t = self.deal()
+        self.assertEqual(rawtx.Tx.from_hex(t.hex()).hex(), t.hex())
+
+
 if __name__ == "__main__":
     unittest.main()
