@@ -1,27 +1,38 @@
-# regtest, deposit made on this page with a test wallet
-$ reliq in --asset c282cafe3f02669a7819a49bb84df92aa027ecd373fafd7dd5b930c1c30ce017i0 --level 64
-vault 20261205-147b5678 (regtest)
-making a level 64 lock ...
-lock bcrt1qkg54mggzj82zdrg5mw6gvcd6zmnqy52q3dh67sldp9kcm63hejdsl8rjp8: lock.enc written and verified (decrypted copy matches, address re-derived)
+# mainnet, 7 Dec 2026, deposit made on this page with UniSat
+$ reliq in --asset c87196713fc67c4186b72d4aab98aa97f5b82d69c20f1ba71e0a49eca918b450i524 --network mainnet --mainnet-i-understand
+WARNING: mainnet. Reliquary and PQSB are unaudited, experimental software.
+A lost lock file or passphrase loses the asset permanently. Use only assets you can afford to lose.
+vault 20261207-ab232b33 (mainnet)
+New passphrase for this lock:
+Same passphrase again:
+making a level 80 lock ...
+lock bc1qua23p3zxa9lmg6tacwvampa7gx5alrv7dsnhc69ftu4mdtjrfnlqnlussq: lock.enc written and verified (decrypted copy matches, address re-derived)
 
-Copy /tmp/reliq-pub-wq74z3va/home/regtest/20261205-147b5678/lock.enc to somewhere off this machine now.
+Copy ~/.reliquary/mainnet/20261207-ab232b33/lock.enc to somewhere off this machine now.
 It is encrypted; you will need it and the passphrase to get the asset out. Lose either and it is gone.
+Type 'copied' when the copy is made: copied
 
-lock address  bcrt1qkg54mggzj82zdrg5mw6gvcd6zmnqy52q3dh67sldp9kcm63hejdsl8rjp8
+lock address  bc1qua23p3zxa9lmg6tacwvampa7gx5alrv7dsnhc69ftu4mdtjrfnlqnlussq
 reserve       10,000 sat (the lock output's value)
-hops          8 lock-to-lock moves at 1 sat/vB (1,089 sat each)
+hops          4 lock-to-lock moves at 2 sat/vB (2,178 sat each)
 
 Deposit the asset from your wallet on this page (it shows this lock address; check it matches):
-  https://winchxyz.github.io/reliquary/#deposit?net=regtest&lock=bcrt1qkg54mggzj82zdrg5mw6gvcd6zmnqy52q3dh67sldp9kcm63hejdsl8rjp8&asset=c282cafe3f02669a7819a49bb84df92aa027ecd373fafd7dd5b930c1c30ce017i0&reserve=10000&rate=1&vault=20261205-147b5678
-deposit seen: a4807273bfc8e4a76f648020c49f607424b1980f2488eebaf47ae2b22c3267e0
-waiting for the indexers to show the inscription in a4807273bfc8e4a76f648020c49f607424b1980f2488eebaf47ae2b22c3267e0:0 ...
-funded: c282cafe3f02669a7819a49bb84df92aa027ecd373fafd7dd5b930c1c30ce017i0 is in a4807273bfc8e4a76f648020c49f607424b1980f2488eebaf47ae2b22c3267e0:0 (10,000 sat, offset 0), confirmed by the indexers
-hops left at 1 sat/vB: 8
-vault 20261205-147b5678 funded
+  https://winchxyz.github.io/reliquary/#deposit?net=mainnet&lock=bc1qua23p3zxa9lmg6tacwvampa7gx5alrv7dsnhc69ftu4mdtjrfnlqnlussq&asset=c87196713fc67c4186b72d4aab98aa97f5b82d69c20f1ba71e0a49eca918b450i524&reserve=10000&rate=2&vault=20261207-ab232b33
+Waiting for the deposit to appear (Ctrl-C is safe: continue with reliq in --resume 20261207-ab232b33) ...
+deposit seen: ef820e2e40e43dd8e4ec29bb98cbcc21d5649f5be811eeccc343ef90d01eeb69
+waiting for ef820e2e40e43dd8e4ec29bb98cbcc21d5649f5be811eeccc343ef90d01eeb69 to confirm (Ctrl-C is safe; run the same command again later) ...
+waiting for the indexers to show the inscription in ef820e2e40e43dd8e4ec29bb98cbcc21d5649f5be811eeccc343ef90d01eeb69:0 ...
+funded: c87196713fc67c4186b72d4aab98aa97f5b82d69c20f1ba71e0a49eca918b450i524 is in ef820e2e40e43dd8e4ec29bb98cbcc21d5649f5be811eeccc343ef90d01eeb69:0 (10,000 sat, offset 0), confirmed by the indexers
+hops left at 2 sat/vB: 4
+vault 20261207-ab232b33 funded
 
-$ reliq out 20261205-147b5678 --to bcrt1pd34d23jfy8vyt8xchlfa94x4692yqlqkvu6hx22jhv8jprsteylqscy53w
-spending a4807273bfc8e4a76f648020c49f607424b1980f2488eebaf47ae2b22c3267e0:0 (10,000 sat) to bcrt1pd34d23jfy8vyt8xchlfa94x4692yqlqkvu6hx22jhv8jprsteylqscy53w, fee 1,089 sat at 1 sat/vB ...
-spend 96691ffb52e707edfbae9cc39773879b69056d30e97add33f4020710b6bd7a67 built and recorded (vault 20261205-147b5678 is spent-pending)
-broadcast 96691ffb52e707edfbae9cc39773879b69056d30e97add33f4020710b6bd7a67
-waiting for the indexers to show the inscription in 96691ffb52e707edfbae9cc39773879b69056d30e97add33f4020710b6bd7a67:0 ...
-spent: c282cafe3f02669a7819a49bb84df92aa027ecd373fafd7dd5b930c1c30ce017i0 is in 96691ffb52e707edfbae9cc39773879b69056d30e97add33f4020710b6bd7a67:0 at bcrt1pd34d23jfy8vyt8xchlfa94x4692yqlqkvu6hx22jhv8jprsteylqscy53w (8,911 sat, offset 0), confirmed by the indexer
+$ reliq out 20261207-ab232b33 --to bc1pv36szn00n502s0nn5d0zjfntgs367ph7pw2s6575yvlhsf273qlsnh7dan --mainnet-i-understand
+WARNING: mainnet. Reliquary and PQSB are unaudited, experimental software.
+A lost lock file or passphrase loses the asset permanently. Use only assets you can afford to lose.
+Passphrase of vault 20261207-ab232b33:
+spending ef820e2e40e43dd8e4ec29bb98cbcc21d5649f5be811eeccc343ef90d01eeb69:0 (10,000 sat) to bc1pv36szn00n502s0nn5d0zjfntgs367ph7pw2s6575yvlhsf273qlsnh7dan, fee 1,089 sat at 1 sat/vB ...
+spend 00438d935a1a267c91abe588bd6f996c3ed02282d79fc17cb2f586afe170fa63 built and recorded (vault 20261207-ab232b33 is spent-pending)
+broadcast 00438d935a1a267c91abe588bd6f996c3ed02282d79fc17cb2f586afe170fa63
+waiting for 00438d935a1a267c91abe588bd6f996c3ed02282d79fc17cb2f586afe170fa63 to confirm (Ctrl-C is safe; run the same command again later) ...
+waiting for the indexers to show the inscription in 00438d935a1a267c91abe588bd6f996c3ed02282d79fc17cb2f586afe170fa63:0 ...
+spent: c87196713fc67c4186b72d4aab98aa97f5b82d69c20f1ba71e0a49eca918b450i524 is in 00438d935a1a267c91abe588bd6f996c3ed02282d79fc17cb2f586afe170fa63:0 at bc1pv36szn00n502s0nn5d0zjfntgs367ph7pw2s6575yvlhsf273qlsnh7dan (8,911 sat, offset 0), confirmed by the indexer
