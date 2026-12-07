@@ -109,7 +109,7 @@ RELIQ_LIVE=1 python3 -m unittest tests.test_public.Live -v              # read-o
 Locked inscriptions can be sold peer to peer: the inscription moves from the seller's lock straight into a new lock
 of the buyer's in one transaction that also pays the seller. Listings and offers sit on public Nostr relays; there is
 no server. `reliq market sell / offers / accept / unlist / buy`, and the page's `#market` and `#buy`. It needs the
-winchxyz fork of PQSB (`pqsb_market_home`). Closed on mainnet for now. See [`docs/MARKETPLACE.md`](docs/MARKETPLACE.md).
+winchxyz fork of PQSB (`pqsb_market_home`). The market fee is 1% of the price, at least 1,000 sat, paid by the buyer. See [`docs/MARKETPLACE.md`](docs/MARKETPLACE.md).
 
 ## Docs
 

@@ -28,9 +28,9 @@ LOCK_WITNESS_VB = 1_000              # the lock's witness, at most (a whole 1-in
 FINAL_SEQ = (0xFFFFFFFD, 0xFFFFFFFE, 0xFFFFFFFF)
 
 # The market fee. Same numbers in web/src/market.js (tests/test_units checks they match).
-FEE_BPS = 100                        # 1% of the price [placeholder until Winch sets it]
+FEE_BPS = 100                        # 1% of the price
 FEE_MIN = 1_000                      # sats
-FEE_ADDRESS = {"mainnet": None, "signet": None, "testnet": None, "regtest": None}
+FEE_ADDRESS = {"mainnet": "bc1pv36szn00n502s0nn5d0zjfntgs367ph7pw2s6575yvlhsf273qlsnh7dan", "signet": None, "testnet": None, "regtest": None}
 
 
 class DealRefused(Refusal):

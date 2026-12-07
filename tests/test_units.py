@@ -294,8 +294,8 @@ class TestMarketConstants(unittest.TestCase):
         num = lambda name: int(re.search(rf"export const {name} = ([\d_]+);", js).group(1).replace("_", ""))
         self.assertEqual((num("FEE_BPS"), num("FEE_MIN")), (market.FEE_BPS, market.FEE_MIN))
         self.assertEqual((num("LISTING_KIND"), num("OFFER_KIND")), (market.LISTING_KIND, market.OFFER_KIND))
-        self.assertIn('export const FEE_ADDRESS = { mainnet: null', js)
-        self.assertIsNone(market.FEE_ADDRESS["mainnet"])
+        self.assertIn(f'export const FEE_ADDRESS = {{ mainnet: "{market.FEE_ADDRESS["mainnet"]}",', js)
+        self.assertEqual(market.fee_address({"network": "mainnet"}), market.FEE_ADDRESS["mainnet"])
 
     def test_fee(self):
         self.assertEqual(market.market_fee(20_000), 1_000)
@@ -304,9 +304,10 @@ class TestMarketConstants(unittest.TestCase):
 
     def test_no_fee_address_refuses(self):
         with self.assertRaises(Refusal):
-            market.fee_address({"network": "mainnet"})
-        with self.assertRaises(Refusal):                       # the config cannot set one off regtest
-            market.fee_address({"network": "mainnet", "market_fee_address": "bc1q..."})
+            market.fee_address({"network": "signet"})
+        # the config cannot change it off regtest
+        self.assertEqual(market.fee_address({"network": "mainnet", "market_fee_address": "bc1q..."}),
+                         market.FEE_ADDRESS["mainnet"])
 
 
 class TestSecpNostr(unittest.TestCase):

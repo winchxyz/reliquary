@@ -6,7 +6,7 @@ Working name: `reliquary`, command `reliq`. Owner: Winch (github.com/winchxyz).
 
 ## Where the project stands
 
-Stage 0 passed on regtest (4 December 2026, `docs/STAGE0-RESULTS.md`). Stage 1, the MVP CLI, is built and its regtest tests pass. Since 5 December 2026 mainnet runs without a node (mempool.space + the Xverse and UniSat indexers) and the deposit is made by the user's wallet on the page (`web/` → `site/`, GitHub Pages). On 7 December 2026 the peer-to-peer market was built and tested on regtest (`reliq market`, the page's `#market` and `#buy`, Nostr relays, `docs/MARKETPLACE.md`); it stays closed on mainnet until the fee address is set. Next is the gate in `docs/PLAN.md` (ten mainnet round trips with cheap assets, an outsider repeating one from the README). `docs/SPEC-MVP.md` describes what the code does; keep the two in step.
+Stage 0 passed on regtest (4 December 2026, `docs/STAGE0-RESULTS.md`). Stage 1, the MVP CLI, is built and its regtest tests pass. Since 5 December 2026 mainnet runs without a node (mempool.space + the Xverse and UniSat indexers) and the deposit is made by the user's wallet on the page (`web/` → `site/`, GitHub Pages). On 7 December 2026 the peer-to-peer market was built and tested on regtest (`reliq market`, the page's `#market` and `#buy`, Nostr relays, `docs/MARKETPLACE.md`); open on mainnet since the same day (fee 1%, min 1,000 sat). Next is the gate in `docs/PLAN.md` (ten mainnet round trips with cheap assets, an outsider repeating one from the README). `docs/SPEC-MVP.md` describes what the code does; keep the two in step.
 
 Read before doing anything:
 

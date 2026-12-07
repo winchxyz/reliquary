@@ -22,7 +22,8 @@ function listingEvent(over = {}, createdAt = 1_800_000_000) {
 test("fee", () => {
   assert.equal(marketFee(20_000), 1_000);
   assert.equal(marketFee(500_000), 5_000);
-  assert.equal(FEE_ADDRESS.mainnet, null);
+  assert.match(FEE_ADDRESS.mainnet, /^bc1p/);
+  assert.equal(FEE_ADDRESS.signet, null);
 });
 
 test("events: sign, verify, tamper", () => {

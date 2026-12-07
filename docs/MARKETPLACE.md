@@ -1,9 +1,9 @@
 # Marketplace
 
 Status: built and tested on regtest (`reliq market`, the page's `#market` and `#buy`, Nostr). Inscriptions only.
-**Closed on mainnet** until the fee address and size are set (`FEE_ADDRESS` in `reliq/market.py` and
-`web/src/market.js`); both refuse until then. Not yet checked: that UniSat and Xverse sign `SIGHASH_SINGLE` on
-mainnet.
+Open on mainnet since 7 December 2026. The market fee is 1% of the price, at least 1,000 sat, to
+`bc1pv36szn00n502s0nn5d0zjfntgs367ph7pw2s6575yvlhsf273qlsnh7dan` (`FEE_ADDRESS` in `reliq/market.py` and `web/src/market.js`). Not yet checked: that
+UniSat and Xverse sign `SIGHASH_SINGLE` on mainnet.
 
 Goal: holders trade locked inscriptions and runes with each other. The asset goes from the seller's lock straight
 into the buyer's new lock in one transaction. We hold nothing and run no server. Our fee is one output of that
@@ -163,8 +163,7 @@ How it was checked:
 1. ~~PQSB changes upstream or in a fork~~: our fork, decided 2026-12-07 (above).
 2. Whether Xverse and UniSat sign `SIGHASH_SINGLE` taproot inputs through `signPsbt`; test on mainnet with a few
    hundred sats.
-3. The fee size and the address it goes to. Placeholders: 1% of the price, at least 1,000 sat; no address, so the
-   market refuses on mainnet.
+3. ~~The fee size and the address~~: 1% (min 1,000 sat) to the address above, 7 December 2026.
 5. Recovery after a failed deal (above): a `reliq out --after-failed-deal` that moves the asset to a fresh lock.
 6. Proof that a listing's seller owns the lock (BIP-322 by the funding wallet), against spam listings.
 4. Runes deals: the same layout plus a runestone that sends the balance to output 0. That makes two `OP_RETURN`

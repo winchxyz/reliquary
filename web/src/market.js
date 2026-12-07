@@ -28,9 +28,9 @@ export const PADDING_MIN = 546;
 export const PADDING_MAX = 10_000;
 
 // The market fee. Same numbers in reliq/market.py (tests/test_units.py checks they match).
-export const FEE_BPS = 100;               // 1% of the price [placeholder until Winch sets it]
+export const FEE_BPS = 100;               // 1% of the price
 export const FEE_MIN = 1_000;             // sats
-export const FEE_ADDRESS = { mainnet: null, signet: null, testnet: null, regtest: null };
+export const FEE_ADDRESS = { mainnet: "bc1pv36szn00n502s0nn5d0zjfntgs367ph7pw2s6575yvlhsf273qlsnh7dan", signet: null, testnet: null, regtest: null };
 export const marketFee = (price) => Math.max(FEE_MIN, Math.floor((price * FEE_BPS) / 10_000));
 
 export const DEFAULT_RELAYS = ["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://relay.nostr.band"];
