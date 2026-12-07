@@ -26,7 +26,7 @@ These exist because a mistake here loses someone's asset permanently.
 4. **Verify with an indexer, not by assumption.** After every deposit and every spend, ask where the asset is: ord, or the public indexers (at least one shows it where expected, none shows it elsewhere). A step is done only when they agree.
 5. **Mainnet is opt-in and loud.** Default network is regtest. Mainnet needs an explicit flag and prints the "unaudited, experimental" warning every time.
 6. **Never log or print secrets.** Not the lock file, not the passphrase, not decrypted temp paths.
-7. **Do not vendor Espresso's code.** Their repository has no license file. We call their tool as an external program from a path the user provides (`PQSB_HOME`). Do not copy their source into this repo. See `docs/DECISIONS.md`.
+7. **Do not vendor Espresso's code.** PQSB is MIT since commit `4fac166` (its paper and some explorer files excluded), but we still call it as an external program from a path the user provides (`PQSB_HOME`) and keep its source out of this repo. Changes we need (the marketplace's search, `docs/MARKETPLACE.md`) go upstream or into a fork; that choice is open. See `docs/DECISIONS.md`.
 
 ## How to work
 
@@ -68,7 +68,7 @@ docs/             this documentation
 
 | Tool | Used for | Notes |
 |---|---|---|
-| PQSB (`github.com/EspressoSystems/PQSB`, path `pqai-btc-everything/implementation-app`) | making locks, finding spends | Pin the commit you tested. Research used commit `944bc932` (4 Dec 2026). |
+| PQSB (`github.com/EspressoSystems/PQSB`, path `pqai-btc-everything/implementation-app`) | making locks, finding spends | Pin the commit you tested. Research used `944bc932` (4 Dec 2026); all suites pass at `4fac166` (7 Dec 2026). |
 | Bitcoin Core | regtest node, broadcast | `-txindex` on regtest |
 | ord | inscribing, sending assets into a lock, verifying location | run with `--index-runes` |
 | mempool.space, Xverse API, UniSat open API | mainnet without a node (reliq and the page) | UniSat keyless is rate-limited and often refuses; Xverse's `/v2/address/<a>/ordinal-utxo` lists every UTXO with inscriptions and runes |

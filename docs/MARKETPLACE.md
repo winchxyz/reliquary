@@ -1,0 +1,110 @@
+# Marketplace: research (stage 2)
+
+Status: design and a first experiment. Nothing is built.
+
+Goal: holders trade locked inscriptions and runes with each other. The asset goes from the seller's lock straight
+into the buyer's new lock in one transaction. We hold nothing and run no server. Our fee is one output of that
+transaction.
+
+## Why an ordinary ordinals marketplace does not work here
+
+An ordinary marketplace has the seller pre-sign half a transaction (`SIGHASH_SINGLE|ANYONECANPAY`: my input for my
+price) and publish it; any buyer completes it later. A PQSB lock cannot do that:
+
+- **The lock's signature is one-time.** Two different signatures of one lock let an attacker forge a third. A listing
+  that is signed, cancelled and signed again, or two signed listings, break the lock.
+- **The lock signs `SIGHASH_ALL`.** It covers the whole transaction, so there is no half to pre-sign.
+- **Signing is a search.** PQSB varies a field of the transaction until the one-time signature fits: a minute or two
+  on a CPU at level 80. So the lock signs only once the final transaction is known.
+
+So the buyer signs first, and the seller signs the lock once, last, and broadcasts at once.
+
+## The free field
+
+The buyer signs before the seller's search. The field the search varies must therefore be one the buyer's
+signature does not cover. PQSB's P2WSH search (solver mode 4) varies `nLockTime`, and every Bitcoin signature
+covers `nLockTime`. **With today's PQSB the buyer cannot sign first.**
+
+Experiment `scripts/spike-market-sighash.py` (regtest, 2026-12-07; a plain wpkh key stands in for the lock).
+The buyer signs `SIGHASH_SINGLE` (without `ANYONECANPAY`), then one field is changed, then the seller signs `ALL`:
+
+| changed after the buyer signed | taproot buyer | wpkh buyer |
+|---|---|---|
+| nothing | accepted | accepted |
+| nonce in an `OP_RETURN` output | **accepted** | **accepted** |
+| the lock input's `nSequence` | rejected | accepted |
+| `nLockTime` | rejected | rejected |
+| the seller's payment amount | accepted | accepted |
+| the buyer's receive output | rejected | rejected |
+| the buyer's change output | rejected | rejected |
+| input order (lock and payment swapped) | rejected | rejected |
+
+What this shows:
+
+- **A nonce in an `OP_RETURN` output is free for every buyer.** `nSequence` is free only for a segwit v0 buyer:
+  BIP 341 signatures cover all sequence numbers unless `ANYONECANPAY`, and most ordinals wallets are taproot.
+- **The buyer is protected.** `SIGHASH_SINGLE` without `ANYONECANPAY` covers every input (so the lock and its
+  inscription can not be swapped out) and the buyer's own outputs.
+
+## The deal transaction
+
+```
+inputs                                   outputs
+0  buyer padding (~600 sat)   SINGLE  ->  0  buyer's new lock: padding + the seller's lock value (asset at offset ~600)
+1  seller's lock (PQSB)       ALL         1  seller: the price
+2  buyer payment              SINGLE  ->  2  buyer change
+                                          3  our fee
+                                          4  OP_RETURN nonce (the PQSB search varies it)
+```
+
+- The buyer's inputs 0 and 2 sign `SIGHASH_SINGLE`, which ties them to outputs 0 and 2. The asset reaches the buyer's
+  new lock because the buyer's padding input sits in front of the lock input. This padding trick is the usual one
+  in ordinals trades.
+- Outputs 1, 3 and 4 are not covered by the buyer, so the seller and the search may set them. The buyer's cost stays
+  fixed: their inputs minus their outputs.
+- The seller's lock signs `ALL` last. It covers everything.
+
+## What PQSB would need
+
+1. **Sign the lock at input 1.** Today the search and the spend use input 0. In the Python this is a small change.
+2. **A search over the `OP_RETURN` nonce instead of `nLockTime`.** That means a new solver mode. Each try rehashes
+   the outputs (the nonce is last, so only from the block that holds it) and then the tail of each preimage. This
+   is a few compressions per try where mode 4 needs one, so expect roughly 1.5 to 3 times longer: a few minutes on
+   a CPU at level 80 [estimate, not measured].
+
+Both changes are in PQSB, which is now MIT. Two ways forward: propose them upstream to Espresso Systems, or keep our
+own fork. This decision is open (see below).
+
+## Without any server
+
+- **Listings and offers go on Nostr.** Nostr has public relays and costs nothing to run. A listing is a NIP-99
+  classified (kind 30402) [verify]: the lock address, the asset, the price, and the seller's Nostr key. An offer is
+  the buyer's signed PSBT, sent to the seller (NIP-17 direct message) or published.
+- **The page stays on GitHub Pages.** It reads relays over WebSocket, and the buyer signs with UniSat or Xverse
+  (`signPsbt` with `SIGHASH_SINGLE` on inputs 0 and 2; whether Xverse honours a PSBT input's sighash is [verify]).
+- **The seller signs in the terminal.** Something like `reliq market accept <offer>`: it checks the offer (the buyer's
+  signatures; outputs 0 and 2 as agreed; the price and the fee present; every buyer input unspent and confirmed),
+  runs the search, and broadcasts.
+- **Our fee.** The page and `reliq` add the fee output. It is not enforced on chain: two people with a modified
+  client can leave it out. Every P2P market has this.
+
+## Risks
+
+- **The buyer spends their inputs during the seller's search.** The deal transaction is then invalid. If the
+  seller's broadcast already reached a node or mempool.space, that party has seen one signature of the lock.
+  Mitigation: re-check the buyer's inputs right before broadcasting; on a rejection, the next spend of that lock
+  goes straight to a fresh lock. Whether that window matters needs PQSB's security notes on a seen-but-unconfirmed
+  signature.
+- **Fake listings.** Anyone can list a lock address they do not own. It costs a buyer nothing, because only the real
+  owner can complete the deal, but it is spam. Possible proof of ownership: a BIP-322 message signed by the wallet
+  that funded the lock.
+- **The seller must be online to accept.** Offers wait on the relays until the seller runs `reliq`.
+
+## Open
+
+1. PQSB changes upstream or in our own fork.
+2. Whether Xverse and UniSat sign `SIGHASH_SINGLE` taproot inputs through `signPsbt`; test on mainnet with a few
+   hundred sats.
+3. The fee size and the address it goes to.
+4. Runes deals: the same layout plus a runestone that sends the balance to output 0. That makes two `OP_RETURN`
+   outputs; Bitcoin Core relays that since version 30, but whether enough of the network runs it is [verify].

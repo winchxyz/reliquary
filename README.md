@@ -42,7 +42,7 @@ reliq list [--check]                                                            
 Everything runs on Linux or macOS (on Windows, inside WSL2).
 
 1. Python 3.12+, then `pip install .` in this folder (gives you the `reliq` command; or use `python3 -m reliq` after `pip install cryptography`).
-2. PQSB from [Espresso Systems](https://github.com/EspressoSystems/PQSB), with its solver built (`solver/build.sh`; see their README). Tested at commit `944bc932`. Point `PQSB_HOME` at its `pqai-btc-everything/implementation-app` folder, or set `pqsb_home` in the config.
+2. PQSB from [Espresso Systems](https://github.com/EspressoSystems/PQSB), with its solver built (`solver/build.sh`; see their README). Tested at commits `944bc932` and `4fac166`. Point `PQSB_HOME` at its `pqai-btc-everything/implementation-app` folder, or set `pqsb_home` in the config.
 3. For mainnet that is all: reliq reads [mempool.space](https://mempool.space) and the Xverse and UniSat indexers, and your own wallet makes the deposit on the page.
 4. Optional: your own Bitcoin Core (`-txindex`) and `ord` (`--index-runes`), with `"backend": "node", "indexer": "ord"` in `~/.reliquary/config.json`. regtest always uses them. See [`reliq/config.py`](reliq/config.py) for every key.
 

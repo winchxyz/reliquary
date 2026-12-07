@@ -9,7 +9,7 @@ Add a dated line when something is decided or reversed. Keep the reason.
 | 2026-12-04 | Build the migration tool first, the marketplace later | A marketplace has nothing to trade until assets are in locks |
 | 2026-12-04 | The core is open source | Nobody trusts closed code to move their assets through experimental cryptography; open code gets free review |
 | 2026-12-04 | Use SegWit PQSB, not Legacy | Standard P2WSH address, relayed by ordinary nodes, any wallet can deposit |
-| 2026-12-04 | Call PQSB as an external program from `PQSB_HOME`; do not copy its source | Their repository has no license file |
+| 2026-12-04 | Call PQSB as an external program from `PQSB_HOME`; do not copy its source | Their repository had no license file (MIT since 2026-12-07, `4fac166`; we keep calling it as a program) |
 | 2026-12-04 | Python 3.12+ | PQSB is Python with no packages; same toolchain |
 | 2026-12-04 | One asset per lock | A lock is spent once |
 | 2026-12-04 | Default reserve 10,000 sat | Covers about four lock-to-lock hops at 2 sat/vB; matches ord's default postage and the reference deposit |
@@ -29,10 +29,14 @@ Add a dated line when something is decided or reversed. Keep the reason.
 | 2026-12-05 | The deposit is made by the user's own wallet (UniSat or Xverse) on a static page; reliq prints the link and watches the lock | The asset never has to be in an ord wallet; the page sees no secret of the lock, the wallet sees none either |
 | 2026-12-05 | The page is static on GitHub Pages and talks only to the wallet, mempool.space, Xverse and UniSat | Nothing of ours to run or trust between the user and the chain |
 | 2026-12-05 | ordinals.com, Hiro and Ordiscan are not used | ordinals.com sits behind a Cloudflare challenge; Hiro and Ordiscan need a key |
+| 2026-12-07 | Marketplace is P2P: the deal is one transaction from the seller's lock to the buyer's new lock, our fee is one of its outputs | We hold nothing; the asset never leaves a lock |
+| 2026-12-07 | In a deal the buyer signs first (`SIGHASH_SINGLE`), the seller's lock signs last, once | A one-time signature can not be pre-signed for an open listing (docs/MARKETPLACE.md) |
+| 2026-12-07 | Tested PQSB commit is `4fac166` (MIT); `944bc932` stays for locks already made with it | 44 tests on regtest pass; the old checkout is not updated while a mainnet lock made with it is in use |
+| 2026-12-07 | No servers of ours: listings and offers on public Nostr relays, the page on GitHub Pages | Winch does not want to pay for or run servers |
 
 ## Open
 
-1. **License of PQSB.** No license file in `EspressoSystems/PQSB` at commit `944bc932`. Until they answer, we depend on it at arm's length and do not redistribute it. If they decline or stay silent, the alternative is to write the lock builder and search ourselves from the paper.
+1. ~~License of PQSB~~: MIT since commit `4fac166` (2026-12-07). All suites (units, regtest, public, deposit page) pass against it. Open instead: the marketplace's PQSB changes upstream or in a fork (`docs/MARKETPLACE.md`).
 2. **Name.** Working name `reliquary`, command `reliq`. Not checked for conflicts on GitHub, PyPI or with existing crypto projects. Alternatives considered: `permafrost`, `amber`.
 3. ~~Default level for mainnet~~: decided 2026-12-05 (80).
 4. ~~Who verifies on mainnet~~: decided 2026-12-05 (public indexers under the rule above; a local ord server remains an option).
