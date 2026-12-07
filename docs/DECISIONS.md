@@ -32,11 +32,12 @@ Add a dated line when something is decided or reversed. Keep the reason.
 | 2026-12-07 | Marketplace is P2P: the deal is one transaction from the seller's lock to the buyer's new lock, our fee is one of its outputs | We hold nothing; the asset never leaves a lock |
 | 2026-12-07 | In a deal the buyer signs first (`SIGHASH_SINGLE`), the seller's lock signs last, once | A one-time signature can not be pre-signed for an open listing (docs/MARKETPLACE.md) |
 | 2026-12-07 | Tested PQSB commit is `4fac166` (MIT); `944bc932` stays for locks already made with it | 44 tests on regtest pass; the old checkout is not updated while a mainnet lock made with it is in use |
+| 2026-12-07 | The marketplace's PQSB changes live in our fork, winchxyz/PQSB branch `market` (solver mode 9, `p2wsh sign-deal`) | Winch chose a fork over asking upstream; PQSB is MIT |
 | 2026-12-07 | No servers of ours: listings and offers on public Nostr relays, the page on GitHub Pages | Winch does not want to pay for or run servers |
 
 ## Open
 
-1. ~~License of PQSB~~: MIT since commit `4fac166` (2026-12-07). All suites (units, regtest, public, deposit page) pass against it. Open instead: the marketplace's PQSB changes upstream or in a fork (`docs/MARKETPLACE.md`).
+1. ~~License of PQSB~~: MIT since commit `4fac166` (2026-12-07). All suites (units, regtest, public, deposit page) pass against it. The marketplace's PQSB changes went into our fork (winchxyz/PQSB, branch `market`).
 2. **Name.** Working name `reliquary`, command `reliq`. Not checked for conflicts on GitHub, PyPI or with existing crypto projects. Alternatives considered: `permafrost`, `amber`.
 3. ~~Default level for mainnet~~: decided 2026-12-05 (80).
 4. ~~Who verifies on mainnet~~: decided 2026-12-05 (public indexers under the rule above; a local ord server remains an option).

@@ -1,6 +1,6 @@
 # Marketplace: research (stage 2)
 
-Status: design and a first experiment. Nothing is built.
+Status: design, the sighash experiment, and the PQSB side done in our fork (a deal mined on regtest). The page, Nostr and `reliq market` are not built.
 
 Goal: holders trade locked inscriptions and runes with each other. The asset goes from the seller's lock straight
 into the buyer's new lock in one transaction. We hold nothing and run no server. Our fee is one output of that
@@ -25,7 +25,7 @@ The buyer signs before the seller's search. The field the search varies must the
 signature does not cover. PQSB's P2WSH search (solver mode 4) varies `nLockTime`, and every Bitcoin signature
 covers `nLockTime`. **With today's PQSB the buyer cannot sign first.**
 
-Experiment `scripts/spike-market-sighash.py` (regtest, 2026-12-07; a plain wpkh key stands in for the lock).
+Experiment `scripts/market_sighash_spike.py` (regtest, 2026-12-07; a plain wpkh key stands in for the lock).
 The buyer signs `SIGHASH_SINGLE` (without `ANYONECANPAY`), then one field is changed, then the seller signs `ALL`:
 
 | changed after the buyer signed | taproot buyer | wpkh buyer |
@@ -64,16 +64,26 @@ inputs                                   outputs
   fixed: their inputs minus their outputs.
 - The seller's lock signs `ALL` last. It covers everything.
 
-## What PQSB would need
+## The PQSB fork
 
-1. **Sign the lock at input 1.** Today the search and the spend use input 0. In the Python this is a small change.
-2. **A search over the `OP_RETURN` nonce instead of `nLockTime`.** That means a new solver mode. Each try rehashes
-   the outputs (the nonce is last, so only from the block that holds it) and then the tail of each preimage. This
-   is a few compressions per try where mode 4 needs one, so expect roughly 1.5 to 3 times longer: a few minutes on
-   a CPU at level 80 [estimate, not measured].
+We keep our own fork: [winchxyz/PQSB](https://github.com/winchxyz/PQSB), branch `market` (commit `88ed71a`, on top
+of upstream `4fac166`). Its doc is `implementation-app/docs/deals.md`. It adds two things:
 
-Both changes are in PQSB, which is now MIT. Two ways forward: propose them upstream to Espresso Systems, or keep our
-own fork. This decision is open (see below).
+1. **The lock can be any input** (`Lock.input`).
+2. **Solver mode 9 and `p2wsh sign-deal`.** Mode 9 varies the last 4 bytes of the `OP_RETURN` nonce. Each try
+   rehashes the outputs into `hashOutputs` and writes it into each digest's preimage, where mode 4 writes the
+   locktime.
+
+How it was checked:
+
+- **Solver against Python.** Every build (CPU, CPU with SHA extensions, CUDA) reports every nonce that Python's
+  check takes. The witness at input 1 passes the script model. The fork's own test tier still passes: 317 ok,
+  4 skipped for the missing verifier.
+- **A whole deal on regtest** (`scripts/market_deal_regtest.py`, Bitcoin Core 32.1). A real level-80 lock was funded
+  with 10,000 sat. A taproot buyer signed `SIGHASH_SINGLE` first. The lock signed input 1 last. The node accepted
+  the deal and mined it: vsize 1,312, five outputs.
+- **Speed on one RTX 4070.** Mode 9 runs about 270 million tries a second, half of mode 4. A level-80 deal is
+  about 14 s expected; this one took 37 s (2.6 times the expected tries).
 
 ## Without any server
 
@@ -102,7 +112,7 @@ own fork. This decision is open (see below).
 
 ## Open
 
-1. PQSB changes upstream or in our own fork.
+1. ~~PQSB changes upstream or in a fork~~: our fork, decided 2026-12-07 (above).
 2. Whether Xverse and UniSat sign `SIGHASH_SINGLE` taproot inputs through `signPsbt`; test on mainnet with a few
    hundred sats.
 3. The fee size and the address it goes to.

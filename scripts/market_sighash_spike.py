@@ -8,7 +8,7 @@ the lock (only the buyer's signatures are under test). Layout:
   outputs: 0 buyer receive (padding + lock value), 1 seller payment, 2 buyer change, 3 our fee, 4 OP_RETURN nonce
 
 Each case changes one field after the buyer has signed, then the seller signs ALL, then testmempoolaccept.
-Run on a regtest node with wallets: python3 scripts/spike-market-sighash.py <bitcoin-cli> <its args: -regtest -datadir=... -rpcport=...>
+Run on a regtest node with wallets: python3 scripts/market_sighash_spike.py <bitcoin-cli> <its args: -regtest -datadir=... -rpcport=...>
 """
 import json
 import struct
