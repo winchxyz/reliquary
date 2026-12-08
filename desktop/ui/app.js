@@ -111,6 +111,12 @@ async function home() {
   ], [h("button", { onclick: home }, "refresh")]);
 }
 
+function assetRow(a) {
+  if (a?.kind === "rune") return [h("dt", "runes"), h("dd", `${a.amount} ${a.rune}`)];
+  if (a?.kind === "btc") return [h("dt", "bitcoin"), h("dd", "plain bitcoin, the whole output")];
+  return [h("dt", "inscription"), h("dd", a?.id || "-")];
+}
+
 function card(v) {
   const id = v.asset?.id;
   const L = v.listing;
@@ -120,8 +126,8 @@ function card(v) {
     acts.push(h("button.primary", { onclick: guarded(v, () => offers(v)) }, "offers"),
       h("button", { onclick: guarded(v, () => run("Withdraw the listing", net(v, ["market", "unlist", v.id]))) }, "unlist"));
   } else if (v.state === "funded") {
-    acts.push(h("button.primary", { onclick: guarded(v, () => sell(v)) }, "sell"),
-      h("button", { onclick: guarded(v, () => moveOut(v)) }, "move out"));
+    if (v.asset?.kind !== "btc") acts.push(h("button.primary", { onclick: guarded(v, () => sell(v)) }, "sell"));
+    acts.push(h("button", { onclick: guarded(v, () => moveOut(v)) }, "move out"));
   } else if (v.state === "backed-up" && v.deposit === "deal") {
     acts.push(h("button.primary", { onclick: guarded(v, () => run("Waiting for the deal",
       net(v, ["market", "buy", "--resume", v.id]), "copied\n")) }, "wait for the deal"));
@@ -133,10 +139,11 @@ function card(v) {
       referrerpolicy: "no-referrer", onerror: (e) => e.target.remove() }) : null),
     h("div",
       h("dl.kv",
-        h("dt", "inscription"), h("dd", id || "-"),
+        ...assetRow(v.asset),
         h("dt", "state"), h("dd", `${v.state}${listed ? ` · listed for ${sat(L.price)}` : ""} · ${v.network} · level ${v.level ?? "?"}`),
         h("dt", "lock"), h("dd", v.address || "-"),
-        v.value ? [h("dt", "value"), h("dd", `${sat(v.value)}, inscription at offset ${v.offset ?? 0}`)] : null,
+        v.value ? [h("dt", "value"), h("dd", v.asset?.kind === "inscription"
+          ? `${sat(v.value)}, inscription at offset ${v.offset ?? 0}` : sat(v.value))] : null,
         h("dt", "vault"), h("dd", v.id)),
       acts.length ? h("div.actions", acts) : null));
 }

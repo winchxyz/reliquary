@@ -40,6 +40,13 @@ test("listings: parsed, odd ones dropped, newest wins", () => {
   assert.equal(parseListing(listingEvent({ fee: "1" })), null);               // a fee other than the market's
   assert.equal(parseListing(listingEvent({ d: PAYOUT })), null);              // not a P2WSH lock
   assert.equal(parseListing(listingEvent({ offset: "10000" })), null);
+  assert.equal(L.kind, "inscription");                                      // no kind tag: the first listings
+  const R = parseListing(listingEvent({ kind: "rune", asset: "100:SOMERUNE", rune: "SOMERUNE", amount: "100" }));
+  assert.deepEqual([R.kind, R.rune, R.amount], ["rune", "SOMERUNE", "100"]);
+  assert.equal(parseListing(listingEvent({ kind: "rune", asset: "100:SOMERUNE", rune: "OTHERRUNE", amount: "100" })), null);
+  assert.equal(parseListing(listingEvent({ kind: "rune", asset: "1e2:SOMERUNE", rune: "SOMERUNE", amount: "1e2" })), null);
+  assert.equal(parseListing(listingEvent({ kind: "rune", asset: "100:SOMERUNE", rune: "SOMERUNE", amount: "100", offset: "5" })), null);
+  assert.equal(parseListing(listingEvent({ kind: "brc20" })), null);
   const newer = listingEvent({ status: "sold" }, 1_800_000_100);
   const got = latestListings([listingEvent(), newer]);
   assert.equal(got.length, 1);

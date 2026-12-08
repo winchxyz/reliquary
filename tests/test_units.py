@@ -174,9 +174,31 @@ class TestAsset(unittest.TestCase):
         self.assertEqual(ordx.parse_asset(i), {"kind": "inscription", "id": i})
         self.assertEqual(ordx.parse_asset("400:RELIQUARY•STAGE•ZERO"),
                          {"kind": "rune", "rune": "RELIQUARYSTAGEZERO", "amount": "400"})
-        for bad in ("hello", "0:RUNE", "400:rune", i.upper()):
+        for bad in ("hello", "0:RUNE", "400:rune", i.upper(), "0sat", "1.5sat", "0.000000001btc"):
             with self.assertRaises(Refusal):
                 ordx.parse_asset(bad)
+        self.assertEqual(ordx.parse_asset("50000sat"), {"kind": "btc", "sats": 50_000})
+        self.assertEqual(ordx.parse_asset("0.0005BTC"), {"kind": "btc", "sats": 50_000})
+        self.assertEqual(ordx.asset_label({"kind": "btc", "sats": 50_000}), "50000sat")
+
+    def test_brc20_transfer_refused(self):
+        from reliq import brc20
+        transfer = b'{"p":"brc-20","op":"transfer","tick":"ordi","amt":"10"}'
+        self.assertEqual(brc20.brc20_op(transfer), {"op": "transfer", "tick": "ordi", "amt": "10"})
+        self.assertIsNone(brc20.brc20_op(b"hello"))
+        self.assertIsNone(brc20.brc20_op(b"\x89PNG"))
+        warned = []
+        cfg = {"ord_url": "http://127.0.0.1:1"}
+        with self.assertRaises(Refusal) as e:
+            brc20.check_not_brc20_transfer(cfg, "regtest", "ab" * 32 + "i0", warned.append, fetch=lambda u: transfer)
+        self.assertIn("BRC-20 transfer", str(e.exception))
+        mint = b'{"p":"brc-20","op":"mint","tick":"ordi","amt":"10"}'
+        brc20.check_not_brc20_transfer(cfg, "regtest", "ab" * 32 + "i0", warned.append, fetch=lambda u: mint)
+        def down(url):
+            raise OSError("unreachable")
+        brc20.check_not_brc20_transfer(cfg, "regtest", "ab" * 32 + "i0", warned.append, fetch=down)
+        self.assertEqual(len(warned), 1)
+        self.assertEqual(brc20.content_url({}, "mainnet"), "https://ord.xverse.app/content/")
 
 
 class TestPqsbParsing(unittest.TestCase):
@@ -301,6 +323,21 @@ class TestMarketConstants(unittest.TestCase):
         self.assertEqual(market.market_fee(20_000), 1_000)
         self.assertEqual(market.market_fee(500_000), 5_000)
         self.assertEqual(market.market_fee(123_456), 1_234)
+
+    def test_listing_tags_round_trip(self):
+        from reliq.ordx import parse_asset
+        meta = {"address": "bcrt1qlock", "outpoint": "aa" * 32 + ":0", "value": 10_000, "offset": 0, "level": 80}
+        for asset in (parse_asset("bb" * 32 + "i3"), parse_asset("100:SOME•RUNE")):
+            tags = market.listing_tags("regtest", dict(meta, asset=asset), 20_000, "bcrt1qpayout")
+            t = {x[0]: x[1] for x in tags}
+            self.assertEqual(market.asset_of_listing(t.get), asset)
+        t = {"asset": "bb" * 32 + "i3"}                       # a listing from before kind tags
+        self.assertEqual(market.asset_of_listing(t.get), {"kind": "inscription", "id": "bb" * 32 + "i3"})
+        bad = {"kind": "rune", "asset": "100:SOMERUNE", "rune": "OTHERRUNE", "amount": "100"}
+        with self.assertRaises(Refusal):
+            market.asset_of_listing(bad.get)
+        with self.assertRaises(Refusal):
+            market.listing_tags("regtest", dict(meta, asset={"kind": "btc"}), 20_000, "bcrt1qpayout")
 
     def test_no_fee_address_refuses(self):
         with self.assertRaises(Refusal):

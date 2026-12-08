@@ -5,7 +5,8 @@ A deal is one transaction (docs/MARKETPLACE.md):
     inputs   0 buyer padding        SIGHASH_SINGLE -> output 0
              1 the seller's lock    signs last (PQSB fork, `p2wsh sign-deal`, input 1)
              2 buyer payment        SIGHASH_SINGLE -> output 2
-    outputs  0 the buyer: padding + the lock's whole value; the inscription lands at offset padding + its offset
+    outputs  0 the buyer: padding + the lock's whole value; the inscription lands at offset padding + its offset,
+               and runes land here too: the deal has no runestone, so every rune goes to the first output
              1 the seller: the price
              2 the buyer's change
              3 the market fee
@@ -63,18 +64,56 @@ def lock_coordinate(seller_pub, lock_address):
 
 
 # ---------------------------------------------------------------- listings
+SELLABLE = ("inscription", "rune")
+
+
+def asset_title(asset):
+    if asset["kind"] == "inscription":
+        return f"Inscription {asset['id']}"
+    return f"{asset['amount']} {asset['rune']}"
+
+
+def asset_tags(asset):
+    """The listing's tags naming the asset. A listing without a kind tag is an inscription (the first listings)."""
+    if asset["kind"] == "inscription":
+        return [["kind", "inscription"], ["asset", asset["id"]]]
+    if asset["kind"] == "rune":
+        return [["kind", "rune"], ["asset", f"{asset['amount']}:{asset['rune']}"], ["rune", asset["rune"]],
+                ["amount", asset["amount"]]]
+    raise Refusal(f"the market does not take {asset['kind']} vaults (selling bitcoin for bitcoin is no trade)")
+
+
+def asset_of_listing(get):
+    """The asset a listing names (get(tag) -> its first value), checked for shape, or a Refusal."""
+    import re
+    from .ordx import parse_asset
+    kind = get("kind") or "inscription"
+    if kind == "inscription":
+        iid = get("asset") or ""
+        if not re.fullmatch(r"[0-9a-f]{64}i\d+", iid):
+            raise Refusal("the listing's inscription id is malformed")
+        return {"kind": "inscription", "id": iid}
+    if kind == "rune":
+        asset = parse_asset(f"{get('amount')}:{get('rune')}")
+        if asset["kind"] != "rune" or get("asset") != f"{asset['amount']}:{asset['rune']}":
+            raise Refusal("the listing's rune tags disagree")
+        return asset
+    raise Refusal(f"the listing sells a {kind}, which this reliq does not know")
+
+
 def listing_tags(network, meta, price, payout, status="active"):
     asset = meta["asset"]
-    if asset["kind"] != "inscription":
-        raise Refusal("the market takes inscriptions only for now (runes need a second OP_RETURN)")
+    if asset["kind"] not in SELLABLE:
+        raise Refusal(f"the market takes inscriptions and runes, not {asset['kind']}")
     return [["d", meta["address"]], ["t", TOPIC], ["network", network], ["status", status],
-            ["title", f"Inscription {asset['id']}"], ["asset", asset["id"]], ["outpoint", meta["outpoint"]],
-            ["value", str(meta["value"])], ["offset", str(meta["offset"])], ["level", str(meta.get("level", 0))],
+            ["title", asset_title(asset)], *asset_tags(asset), ["outpoint", meta["outpoint"]],
+            ["value", str(meta["value"])], ["offset", str(meta.get("offset") or 0)],
+            ["level", str(meta.get("level", 0))],
             ["price", str(price), "SAT"], ["payout", payout], ["fee", str(market_fee(price))]]
 
 
 def listing_content(meta, price):
-    return (f"Inscription {meta['asset']['id']} in a PQSB lock (level {meta.get('level')}), "
+    return (f"{asset_title(meta['asset'])} in a PQSB lock (level {meta.get('level')}), "
             f"{price:,} sat. Buy it on the Reliquary page; it moves straight into your own lock.")
 
 
@@ -116,6 +155,10 @@ def check_deal(tx, *, network, meta, price, payout, fee_addr, prevout_of, unspen
     if tx.outputs[3][1] != spk_of(fee_addr) or tx.outputs[3][0] < fee: no(f"output 3 does not pay the market fee, {fee:,} sat")
     for k in (0, 2):
         if tx.outputs[k][1][:1] == b"\x6a": no(f"output {k} is an OP_RETURN")
+    # No runestone anywhere (OP_RETURN OP_13): without one, every rune in the inputs goes to output 0, the buyer's
+    # new lock. A runestone could send the lock's runes elsewhere, a malformed one would burn them.
+    for k, (_, script) in enumerate(tx.outputs):
+        if script[:2] == b"\x6a\x5d": no(f"output {k} is a runestone")
 
     prevouts = []
     for k, x in enumerate(tx.inputs):
@@ -127,7 +170,8 @@ def check_deal(tx, *, network, meta, price, payout, fee_addr, prevout_of, unspen
         prevouts.append(po)
     if prevouts[1][0] != meta["value"]: no("the lock's value differs from the vault's")
     padding = prevouts[0][0]
-    if tx.outputs[0][0] <= padding + meta["offset"]:
+    offset = meta.get("offset") or 0
+    if tx.outputs[0][0] <= padding + offset:
         no("output 0 is too small: the inscription would not land in it")
     for k in (0, 2):
         ok, why = check_input_signature(tx, k, prevouts, SIGHASH_SINGLE)
@@ -140,7 +184,7 @@ def check_deal(tx, *, network, meta, price, payout, fee_addr, prevout_of, unspen
     miner_fee = total_in - total_out
     vsize = tx.vsize() + LOCK_WITNESS_VB
     if miner_fee < vsize: no(f"the miner fee, {miner_fee:,} sat, is under 1 sat/vB for about {vsize:,} vB")
-    return {"padding": padding, "offset_after": padding + meta["offset"], "buyer_out": tx.outputs[0][0],
+    return {"padding": padding, "offset_after": padding + offset, "buyer_out": tx.outputs[0][0],
             "miner_fee": miner_fee, "vsize": vsize, "rate": miner_fee / vsize, "fee": tx.outputs[3][0]}
 
 
@@ -165,5 +209,6 @@ def buyer_address(tx, network):
     return script_address(tx.outputs[0][1], network)
 
 
-__all__ = ["check_deal", "same_deal", "parse_offer", "listing_tags", "market_fee", "fee_address", "DealRefused",
+__all__ = ["check_deal", "same_deal", "parse_offer", "listing_tags", "asset_of_listing", "asset_title", "market_fee",
+           "fee_address", "DealRefused",
            "LISTING_KIND", "OFFER_KIND", "TOPIC", "lock_coordinate", "AddressError"]

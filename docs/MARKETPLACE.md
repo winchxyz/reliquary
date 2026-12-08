@@ -1,6 +1,7 @@
 # Marketplace
 
-Status: built and tested on regtest (`reliq market`, the page's `#market` and `#buy`, Nostr). Inscriptions only.
+Status: built and tested on regtest (`reliq market`, the page's `#market` and `#buy`, Nostr). Inscriptions and
+runes (runes since 8 December 2026).
 Open on mainnet since 7 December 2026. The market fee is 1% of the price, at least 1,000 sat, to
 `bc1pv36szn00n502s0nn5d0zjfntgs367ph7pw2s6575yvlhsf273qlsnh7dan` (`FEE_ADDRESS` in `reliq/market.py` and `web/src/market.js`).
 
@@ -192,5 +193,10 @@ How it was checked:
 3. ~~The fee size and the address~~: 1% (min 1,000 sat) to the address above, 7 December 2026.
 5. Recovery after a failed deal (above): a `reliq out --after-failed-deal` that moves the asset to a fresh lock.
 6. Proof that a listing's seller owns the lock (BIP-322 by the funding wallet), against spam listings.
-4. Runes deals: the same layout plus a runestone that sends the balance to output 0. That makes two `OP_RETURN`
-   outputs; Bitcoin Core relays that since version 30, but whether enough of the network runs it is [verify].
+4. ~~Runes deals~~: the same layout, no runestone at all (8 December 2026). A transaction without a runestone sends
+   every rune in its inputs to the first output that is not `OP_RETURN`, which is output 0, the buyer's new lock.
+   The nonce output (`6a 08 …`) is not a runestone (that starts `OP_RETURN OP_13`). reliq refuses an offer with a
+   runestone in any output: one could send the lock's runes elsewhere, a malformed one would burn them. A rune
+   listing carries `kind=rune`, `rune`, `amount`, and `asset` = `AMOUNT:RUNE`; a listing without `kind` is an
+   inscription. Tested on regtest: an offer from a Core wallet, and the buy page in Chromium with the page's own
+   lock, the runes checked in the buyer's lock by ord afterwards.

@@ -203,6 +203,27 @@ class Regtest(StandCase):
         self.assertEqual(self.ord.output(f"{m['spend_txid']}:0")["address"], dest)
         self.assertEqual(self.ord.wallet_rune_balance(self.rune), start)
 
+    def test_2b_bitcoin_wallet_lock_wallet(self):
+        vid, m = self.lock_in("60000sat")
+        self.assertEqual((m["asset"], m["value"], m["reserve"]), ({"kind": "btc", "sats": 60_000}, 60_000, 60_000))
+        self.assertFalse(self.ord.output_runes(m["outpoint"]))
+        self.assert_refused(["in", "--asset", "60000sat", "--reserve", "20000", "--level", LEVEL], contains="--reserve")
+        dest = self.wallet_address()
+        self.reliq("out", vid, "--to", dest, stdin=f"{P1}\n")
+        m = self.meta(vid)
+        self.assertEqual(m["state"], "spent")
+        out = self.node.call("getrawtransaction", m["spend_txid"], 1)["vout"]
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["scriptPubKey"]["address"], dest)
+        self.assertGreater(round(out[0]["value"] * 1e8), 58_000)
+
+    def test_2c_brc20_transfer_refused(self):
+        iid = self.inscribe('{"p":"brc-20","op":"transfer","tick":"rlqy","amt":"10"}')
+        before = set(self.vaults())
+        self.assert_refused(["in", "--asset", iid, "--level", LEVEL], stdin=f"{P1}\n{P1}\ncopied\n",
+                            contains="BRC-20 transfer")
+        self.assertEqual(set(self.vaults()), before)
+
     # ---------------------------------------------------------------- test 3
     def test_3_refusals_leave_state_unchanged(self):
         iid = self.inscribe("reliquary test 3")

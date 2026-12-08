@@ -3,11 +3,12 @@
 // The page never holds anything: listings and offers are Nostr events on public relays, the buyer's wallet signs,
 // and the seller's reliq checks the offer against the chain before its lock signs.
 import { addressType, finalizeSigned } from "./deposit.js";
-import { services, Chain, Xverse } from "./api.js";
+import { services, Chain, Xverse, toBaseUnits } from "./api.js";
 import { WALLETS, walletError } from "./wallets.js";
 import {
   DEFAULT_RELAYS, FEE_ADDRESS, LISTING_KIND, PADDING_MAX, PADDING_MIN, SIGHASH_SINGLE, TOPIC,
-  buildCancel, buildOffer, buildPrep, latestListings, marketFee, offerEvent, offerFromSigned, publishRelays, queryRelays,
+  assetLabel, assetWhat, buildCancel, buildOffer, buildPrep, latestListings, marketFee, offerEvent, offerFromSigned,
+  publishRelays, queryRelays,
 } from "./market.js";
 import { app, sat, h, addressBlock, logView, screen, errorBox } from "./ui.js";
 import { generateLock, lockAddress, lockJson, encryptLock, decryptLock, newVaultId, vaultFile } from "./pqsblock.js";
@@ -44,9 +45,11 @@ function preview(ctx, id, big) {
   return box;
 }
 
+const assetFacts = (L) => [h("dt", L.kind === "rune" ? "runes" : "inscription"), h("dd", assetLabel(L))];
+
 const keep = (p) => ["api", "relay"].filter((k) => p[k]).map((k) => `&${k}=${encodeURIComponent(p[k])}`).join("");
 
-// Is the listing still real? Its lock output unspent, and the indexer shows the inscription in it.
+// Is the listing still real? Its lock output unspent, and the indexer shows the inscription (or the runes) in it.
 async function verifyListing(ctx, L) {
   const [txid, vout] = L.outpoint.split(":");
   const spent = await ctx.chain.outspend(txid, Number(vout));
@@ -54,9 +57,27 @@ async function verifyListing(ctx, L) {
   const t = await ctx.chain.tx(txid);
   const out = t.vout[Number(vout)];
   if (!out || out.value !== L.value || out.scriptpubkey_address !== L.lock) return { ok: false, why: "the lock's output differs from the listing" };
+  if (L.kind === "rune") return verifyRunes(ctx, L, out);
   const i = await ctx.xverse.inscription(L.asset);
   if (i.unavailable) return { ok: true, out, note: `indexer unavailable (${i.unavailable}); reliq checks again` };
   if (!i.found || i.outpoint !== L.outpoint || i.offset !== L.offset) return { ok: false, why: "the indexer shows the inscription elsewhere" };
+  return { ok: true, out };
+}
+
+async function verifyRunes(ctx, L, out) {
+  let utxos;
+  let info;
+  try {
+    [utxos, info] = await Promise.all([ctx.xverse.utxos(L.lock), ctx.xverse.rune(L.rune)]);
+  } catch (e) {
+    return { ok: true, out, note: `indexer unavailable (${e.message}); reliq checks again` };
+  }
+  if (!info) return { ok: false, why: `no indexer knows a rune named ${L.rune}` };
+  const u = utxos.find((x) => `${x.txid}:${x.vout}` === L.outpoint);
+  const r = u?.runes.find((x) => x.key === L.rune);
+  if (!r) return { ok: false, why: "the indexer shows no such runes in the lock" };
+  if (BigInt(r.amount) !== toBaseUnits(L.amount, info.divisibility)) return { ok: false, why: "the indexer shows another amount in the lock" };
+  if (u.runes.length > 1) return { ok: true, out, note: "the lock holds other runes too; they move with these" };
   return { ok: true, out };
 }
 
@@ -74,7 +95,7 @@ export async function startMarket(p) {
   screen({
     title: "Market",
     body: [
-      h("p", "Inscriptions for sale in PQSB locks. A purchase moves the inscription straight from the seller's lock into a new lock of yours, in one transaction: the seller is paid in the same transaction, or nothing happens."),
+      h("p", "Inscriptions and runes for sale in PQSB locks. A purchase moves them straight from the seller's lock into a new lock of yours, in one transaction: the seller is paid in the same transaction, or nothing happens."),
       FEE_ADDRESS[ctx.net] ? null : errorBox(`The market is not open on ${ctx.net} yet.`),
       log.el, list,
     ],
@@ -100,7 +121,7 @@ function listingCard(ctx, L) {
   const card = h("div.listing",
     preview(ctx, L.asset),
     h("dl.kv",
-      h("dt", "inscription"), h("dd", L.asset),
+      ...assetFacts(L),
       h("dt", "price"), h("dd", `${sat(L.price)} + market fee ${sat(L.fee)}`),
       h("dt", "lock"), h("dd", `${short(L.lock)} · level ${L.level} · ${L.status}`),
       h("dt", "state"), h("dd", state)),
@@ -151,11 +172,11 @@ async function stepListing(ctx) {
       steps: STEPS, at: 0,
       title: "Is this your new lock?",
       body: [
-        h("p", "Compare it with the lock address reliq market buy printed, all of it. The inscription moves into it."),
+        h("p", "Compare it with the lock address reliq market buy printed, all of it. What you buy moves into it."),
         addressBlock(ctx.newLock),
         preview(ctx, L.asset, true),
         h("dl.kv",
-          h("dt", "inscription"), h("dd", L.asset),
+          ...assetFacts(L),
           h("dt", "price"), h("dd", `${sat(L.price)} to the seller`),
           h("dt", "market fee"), h("dd", sat(marketFee(L.price))),
           h("dt", "seller's lock"), h("dd", `${short(L.lock)} (level ${L.level})`),
@@ -185,7 +206,7 @@ function download(name, text) {
 
 function listingFacts(L) {
   return h("dl.kv",
-    h("dt", "inscription"), h("dd", L.asset),
+    ...assetFacts(L),
     h("dt", "price"), h("dd", `${sat(L.price)} to the seller`),
     h("dt", "market fee"), h("dd", sat(marketFee(L.price))),
     h("dt", "seller's lock"), h("dd", `${short(L.lock)} (level ${L.level})`));
@@ -201,7 +222,7 @@ function stepMakeLock(ctx, v, error) {
       preview(ctx, L.asset, true),
       listingFacts(L),
       v?.note ? h("p.t", v.note) : null,
-      h("p", "The inscription moves into a PQSB lock of your own, made here in this tab. The lock file is encrypted with your passphrase and saved as a file. Keep the file and the passphrase: without either, the inscription can never move again. Nobody can reset it."),
+      h("p", "What you buy moves into a PQSB lock of your own, made here in this tab. The lock file is encrypted with your passphrase and saved as a file. Keep the file and the passphrase: without either, it can never move again. Nobody can reset it."),
       error ? errorBox(error) : null,
       h("div.fields", p1, p2),
     ],
@@ -227,7 +248,8 @@ async function makeLock(ctx, pass1, pass2) {
     const plain = lockJson(lock, ctx.net);
     const lockEnc = await encryptLock(plain, pass1, vaultId, ctx.net);
     if (await decryptLock(lockEnc, pass1, vaultId, ctx.net) !== plain) throw new Error("the encrypted lock does not read back");
-    const meta = { asset: { kind: "inscription", id: L.asset }, reserve: 0, level: 80, deposit: "deal",
+    const asset = L.kind === "rune" ? { kind: "rune", rune: L.rune, amount: L.amount } : { kind: "inscription", id: L.asset };
+    const meta = { asset, reserve: 0, level: 80, deposit: "deal",
       buy: { listing: L.id, price: L.price, lock: L.lock, outpoint: L.outpoint } };
     const file = vaultFile({ vaultId, network: ctx.net, address, level: 80, meta, lockEnc });
     const all = JSON.parse(localStorage.getItem(VAULTS) || "{}");
@@ -250,7 +272,7 @@ function stepSaveLock(ctx) {
   screen({
     steps: STEPS, at: 0, title: "Save your lock file",
     body: [
-      h("p", "Your new lock. The inscription moves here:"),
+      h("p", "Your new lock. What you buy moves here:"),
       addressBlock(ctx.newLock),
       h("p", "Download the file and keep a copy somewhere off this computer (a USB stick, your cloud). It is encrypted with your passphrase; this browser keeps an encrypted copy too, but do not count on it."),
       h("div.actions", h("button", { onclick: () => download(ctx.vault.name, ctx.vault.file) }, `download ${ctx.vault.name}`)),
@@ -267,7 +289,7 @@ function stepWallet(ctx, error) {
       : h("a.btn", { href: w.url, target: "_blank", rel: "noopener" }, w.name, h("small", "not found: install it")));
   screen({
     steps: STEPS, at: 1, title: "Connect the wallet that pays",
-    body: [h("p", "It pays the price, the market fee and the miner fee, and adds a small padding UTXO in front of the inscription."),
+    body: [h("p", "It pays the price, the market fee and the miner fee, and adds a small padding UTXO as the deal's first input."),
       h("div.wallets", choices), error ? errorBox(error) : null],
     actions: [h("button", { onclick: () => stepListing(ctx) }, "back")],
   });
@@ -321,7 +343,7 @@ function stepPrep(ctx, usable, log) {
   } catch (e) {
     return log.add("err", e.message);
   }
-  log.add("warn", "a deal needs a small padding UTXO in front of the inscription; your wallet has none");
+  log.add("warn", "a deal needs a small padding UTXO as its first input; your wallet has none");
   app.querySelector(".screen").append(
     h("p", `Make one: a transaction to yourself, 600 sat plus change, fee ${sat(built.fee)} at ${rate} sat/vB. Come back to this page when it confirms.`),
     h("div.actions", h("button.primary", { onclick: async () => {
@@ -352,9 +374,9 @@ function stepReview(ctx, rateIn) {
   const row = (a, b, c, cls) => h(cls ? `tr.${cls}` : "tr", h("td", a), h("td.a", b), h("td.v", c));
   const rows = built ? [
     row("in 0", [`${short(ctx.padding.txid)}:${ctx.padding.vout}`, h("span.t", "padding, yours")], sat(ctx.padding.value)),
-    row("in 1", [L.outpoint.slice(0, 16) + "…", h("span.t", "the seller's lock, with the inscription")], sat(L.value)),
+    row("in 1", [L.outpoint.slice(0, 16) + "…", h("span.t", `the seller's lock, with ${assetWhat(L)}`)], sat(L.value)),
     row("in 2", [`${short(ctx.payment.txid)}:${ctx.payment.vout}`, h("span.t", "payment, yours")], sat(ctx.payment.value)),
-    row("out 0", [ctx.newLock, h("span.t", `your new lock; the inscription at offset ${built.landsAt}`)], sat(built.receive), "lock"),
+    row("out 0", [ctx.newLock, h("span.t", L.kind === "rune" ? `your new lock; ${assetWhat(L)} land here` : `your new lock; the inscription at offset ${built.landsAt}`)], sat(built.receive), "lock"),
     row("out 1", [L.payout, h("span.t", "the seller")], sat(L.price)),
     row("out 2", [ctx.wallet.payment.address, h("span.t", "your change")], sat(built.change)),
     row("out 3", [ctx.feeAddress, h("span.t", "market fee")], sat(built.fee)),
@@ -367,7 +389,7 @@ function stepReview(ctx, rateIn) {
       h("dl.kv", h("dt", "fee rate"), h("dd", h("span.row", { style: "align-items:center" }, rateInput,
         h("span", { style: "color:var(--faint)" }, ctx.fees ? `sat/vB · next block now: ${ctx.fees.fastestFee}` : "sat/vB")))),
       built ? h("table.tx", rows) : errorBox(error),
-      h("p", { style: "color:var(--dim)" }, "Your wallet signs your two inputs with SIGHASH_SINGLE: each signature covers every input, its own output, and nothing the seller could use to pay themselves more or send the inscription elsewhere. The seller's reliq signs last; until then you can withdraw the offer."),
+      h("p", { style: "color:var(--dim)" }, "Your wallet signs your two inputs with SIGHASH_SINGLE: each signature covers every input, its own output, and nothing the seller could use to pay themselves more or send what you buy elsewhere. The seller's reliq signs last; until then you can withdraw the offer."),
     ],
     actions: [
       h("button.primary", { disabled: !built, onclick: () => stepSign(ctx, built, rate) }, `sign in ${WALLETS[ctx.walletId].name}`),
@@ -414,8 +436,8 @@ async function stepWaiting(ctx, offerId) {
     body: [
       h("dl.kv", h("dt", "offer"), h("dd", offerId), h("dt", "your new lock"), h("dd", ctx.newLock)),
       h("p", ctx.vault
-        ? "When the seller accepts, their reliq signs the deal and broadcasts it. Keep this tab open to see it, or come back to the market later: the inscription lands in your lock either way."
-        : "When the seller accepts, their reliq signs the deal and broadcasts it. Your reliq is watching your new lock: it confirms the inscription arrived and marks your vault funded."),
+        ? "When the seller accepts, their reliq signs the deal and broadcasts it. Keep this tab open to see it, or come back to the market later: it lands in your lock either way."
+        : "When the seller accepts, their reliq signs the deal and broadcasts it. Your reliq is watching your new lock: it confirms the purchase arrived and marks your vault funded."),
       log.el,
     ],
     actions: [h("button", { onclick: () => stepCancel(ctx) }, "withdraw the offer")],
@@ -432,7 +454,7 @@ async function stepWaiting(ctx, offerId) {
           app.querySelector(".screen .actions")?.remove();             // nothing to withdraw any more
           if (ctx.vault) {
             app.querySelector(".screen").append(
-              h("p", "The inscription is in your post-quantum lock once this confirms. To move it later, install reliq and take the vault in:"),
+              h("p", "It is in your post-quantum lock once this confirms. To move it later, install reliq and take the vault in:"),
               h("pre.block", `reliq import ${ctx.vault.name}${ctx.net === "mainnet" ? " --mainnet-i-understand" : ""}\nreliq market buy --resume ${ctx.vault.id}${ctx.net === "mainnet" ? " --mainnet-i-understand" : ""}`),
               h("div.actions", h("button", { onclick: () => download(ctx.vault.name, ctx.vault.file) }, "download the lock file again")));
           } else log.add("ok", "Go back to your terminal.");

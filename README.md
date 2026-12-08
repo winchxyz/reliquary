@@ -1,6 +1,7 @@
 # Reliquary
 
-Move Bitcoin inscriptions and runes into PQSB locks, and back out.
+Move Bitcoin inscriptions, runes and plain bitcoin into PQSB locks, and back out. Sell locked inscriptions and
+runes to each other, straight from lock to lock.
 
 **Page: [winchxyz.github.io/reliquary](https://winchxyz.github.io/reliquary/)** · deposit with UniSat or Xverse, check a lock.
 
@@ -17,7 +18,7 @@ A [PQSB](https://github.com/EspressoSystems/PQSB) lock is an ordinary P2WSH addr
 Reliquary handles the parts PQSB does not: which sat or rune balance is in the lock, how much fee reserve it needs, whether the asset survives the spend, where it is afterwards, and keeping the lock's secrets encrypted and backed up.
 
 ```
-reliq in   --asset <inscription id | AMOUNT:RUNE> [--reserve 10000] [--level 80]   # asset -> new lock
+reliq in   --asset <inscription id | AMOUNT:RUNE | 50000sat> [--reserve 10000] [--level 80]   # asset -> new lock
 reliq out  <vault> --to <address | new-lock>                                        # lock -> address or next lock
 reliq list [--check]                                                                # what is where
 ```
@@ -35,7 +36,12 @@ reliq list [--check]                                                            
 - Runes move as a whole: whatever runes are in the lock go out together.
 - Each move pays about 1,089 vB of fee out of the lock's own output. A 10,000 sat reserve pays for about eight moves at 1 sat/vB, four at 2 sat/vB.
 - Destinations must be segwit addresses (`bc1q…`, `bc1p…`).
-- BRC-20 and Alkanes are not supported yet.
+- Plain bitcoin (`--asset 50000sat` or `0.0005btc`): the amount is the lock output itself, and each move's fee comes
+  out of it. It cannot be sold on the market (bitcoin for bitcoin is no trade).
+- BRC-20 transfer inscriptions are refused. Sending one to a lock is itself the transfer: the balance would go to
+  the lock's address and the inscription would be left empty, and a lock that signs once cannot send that balance
+  on. Other BRC-20 inscriptions (deploy, mint, spent transfers) carry no balance and move like any inscription.
+- Alkanes are not supported.
 
 ## Install
 

@@ -57,6 +57,16 @@ test("inscription deposit: lock first, change last, fee covers the estimate", ()
   assert.equal(r.inputs[0].vout, 0);
 });
 
+test("plain bitcoin deposit: the lock output is the amount, no asset input", () => {
+  const r = buildDeposit(base({ kind: "btc", asset: {}, reserve: 40000 }));
+  assert.equal(r.outputs[0].address, LOCK);
+  assert.equal(r.outputs[0].value, 40000);
+  assert.equal(r.inputs.length, 1);
+  assert.equal(r.inputs[0].vout, 1);
+  assert.equal(50000 - 40000 - r.change, r.fee);
+  assert.equal(r.runestone, null);
+});
+
 test("refusals", () => {
   assert.throws(() => buildDeposit(base({ reserve: 2000 })), /below one lock spend/);
   assert.throws(() => buildDeposit(base({ lock: PAY })), /P2WSH/);

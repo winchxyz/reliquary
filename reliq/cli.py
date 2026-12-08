@@ -15,6 +15,7 @@ from .checks import (MAINNET_WARNING, Refusal, check_address_unused, check_asset
                      check_destination_not_a_used_lock, check_fee_rate, check_level, check_lock_file_unspent,
                      check_network, check_reserve, check_resume_matches, check_spend_tx, extra_utxos, hops_left,
                      spend_fee)
+from .brc20 import check_not_brc20_transfer
 from .indexer import make_indexer, wait_inscription, wait_runes
 from .ordx import Ord, asset_label, parse_asset
 from .pqsb import NETWORK as PQSB_NETWORK, Pqsb
@@ -166,13 +167,16 @@ def confirm_backup(ctx, v):
 
 # ---------------------------------------------------------------- verification against an indexer
 def verify_asset_at(ctx, asset, outpoint, address, expect_offset=None):
-    """Rule 4: the indexer must show the asset in `outpoint` at `address`. Returns the offset (0 for runes)."""
+    """Rule 4: the indexer must show the asset in `outpoint` at `address`. Returns the offset (0 for runes and
+    plain bitcoin; for bitcoin the chain is enough: the output pays the lock)."""
     if asset["kind"] == "inscription":
         return wait_inscription(ctx.idx, asset["id"], outpoint, address, ctx.index_timeout, note, expect_offset)
     txid, n = outpoint.split(":")
     t = ctx.chain.tx(txid)
     if not t or int(n) >= len(t["vout"]) or t["vout"][int(n)]["address"] != address:
         raise Refusal(f"{outpoint} does not pay {address}")
+    if asset["kind"] == "btc":
+        return 0
     wait_runes(ctx.idx, outpoint, asset["rune"], asset["amount"], ctx.index_timeout, note)
     return 0
 
@@ -190,7 +194,13 @@ def cmd_in(args, home):
     asset = parse_asset(args.asset)
     level = args.level or DEFAULT_LEVEL
     check_level(level)
-    reserve = args.reserve
+    reserve = DEFAULT_RESERVE if args.reserve is None else args.reserve
+    if asset["kind"] == "btc":                   # the bitcoin is the lock output; its fees come out of it
+        if args.reserve is not None:
+            raise Refusal("--reserve does not apply to plain bitcoin: the amount is the lock output's value")
+        reserve = asset["sats"]
+    elif asset["kind"] == "inscription":
+        check_not_brc20_transfer(ctx.cfg, ctx.network, asset["id"], warn)
     est = ctx.chain.estimate_rate()
     rate = pick_rate(args.fee_rate, est, args.allow_slow, ctx.network)
     check_reserve(reserve, max(rate, est or 0))
@@ -591,8 +601,9 @@ def build_parser():
         sp.add_argument("--level", type=int, default=None, help=f"PQSB level of a new lock (default {DEFAULT_LEVEL})")
 
     a = sub.add_parser("in", help="make a lock and move an asset into it")
-    a.add_argument("--asset", help="inscription id, or AMOUNT:RUNE")
-    a.add_argument("--reserve", type=int, default=DEFAULT_RESERVE, help="the lock output's value in sat")
+    a.add_argument("--asset", help="inscription id, AMOUNT:RUNE, or plain bitcoin such as 50000sat")
+    a.add_argument("--reserve", type=int, default=None,
+                   help=f"the lock output's value in sat (default {DEFAULT_RESERVE:,}; not for plain bitcoin)")
     a.add_argument("--network", default="regtest", choices=("regtest", "signet", "testnet", "mainnet"))
     a.add_argument("--resume", metavar="VAULT", help="finish a vault whose funding was interrupted")
     common(a)
@@ -602,9 +613,9 @@ def build_parser():
     o.add_argument("--to", help="destination address, or new-lock")
     common(o)
 
-    mk = sub.add_parser("market", help="sell a locked inscription, or buy one into a new lock")
+    mk = sub.add_parser("market", help="sell a locked inscription or runes, or buy them into a new lock")
     ms = mk.add_subparsers(dest="mcmd", required=True)
-    s = ms.add_parser("sell", help="list a vault's inscription on the Nostr relays")
+    s = ms.add_parser("sell", help="list a vault's inscription or runes on the Nostr relays")
     s.add_argument("vault")
     s.add_argument("--price", type=int, help="in sats")
     s.add_argument("--payout", help="the address the price is paid to")

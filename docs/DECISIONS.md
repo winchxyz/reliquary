@@ -38,6 +38,9 @@ Add a dated line when something is decided or reversed. Keep the reason.
 | 2026-12-07 | The buyer's reliq makes the new lock first (`reliq market buy`); the page only builds and signs the offer | The buyer's lock secrets never touch the page, as with deposits |
 | 2026-12-08 | The page may make the buyer's lock too (`web/src/pqsblock.js`), as a vault file for `reliq import`; `reliq market buy` stays | A buyer without a terminal can buy. The lock is PQSB's own layout, checked by PQSB on import and in a regtest spend; the risk (trusting the served page) is in MARKETPLACE.md |
 | 2026-12-08 | A desktop app (`desktop/`, Tauri) runs reliq rather than reimplementing it | One implementation of every check; the app only collects answers and shows output |
+| 2026-12-08 | Runes sell in the same deal layout with no runestone | Without a runestone every rune goes to the first non-`OP_RETURN` output, the buyer's new lock; no second `OP_RETURN`, no PQSB change |
+| 2026-12-08 | Plain bitcoin vaults (`--asset 50000sat`): the amount is the lock output, fees come out of it; not sold on the market | Holders asked to protect plain bitcoin too; selling bitcoin for bitcoin is no trade |
+| 2026-12-08 | BRC-20 transfer inscriptions are refused at `reliq in` (content read from ord, or ord.xverse.app on mainnet) | Sending one to a lock is the transfer itself; the balance would sit at the lock's address, out of reach of a lock that signs once |
 | 2026-12-07 | Market fee: 1% of the price (min 1,000 sat) to `bc1pv36szn00n502s0nn5d0zjfntgs367ph7pw2s6575yvlhsf273qlsnh7dan`; the market is open on mainnet | Winch gave the address; the size is the proposed default |
 
 ## Open

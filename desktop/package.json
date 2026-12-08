@@ -1,7 +1,7 @@
 {
   "name": "reliquary-desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Reliquary desktop: a window over reliq for selling, accepting offers, moving out and importing vaults",
   "license": "Apache-2.0",
   "scripts": {

@@ -76,7 +76,8 @@ function stepLock(ctx) {
       h("p", "Compare it with the lock address in your terminal, all of it. A link can be edited; your terminal cannot."),
       addressBlock(link.lock),
       h("dl.kv",
-        h("dt", "asset"), h("dd", a.kind === "inscription" ? `inscription ${a.id}` : `${a.amount} ${a.rune}`),
+        h("dt", "asset"), h("dd", a.kind === "inscription" ? `inscription ${a.id}`
+          : a.kind === "btc" ? `${sat(a.sats)} of plain bitcoin` : `${a.amount} ${a.rune}`),
         h("dt", "reserve"), h("dd", `${sat(link.reserve)}, the lock output's value`),
         link.vault ? [h("dt", "vault"), h("dd", link.vault)] : null,
         h("dt", "network"), h("dd", link.net)),
@@ -214,6 +215,7 @@ function stepReview(ctx, rateIn) {
 const ROLE = { lock: "the lock", "rune-change": "rest of the rune, back to you", change: "change", runestone: "" };
 
 function assetCount(located) {
+  if (located.opts.kind === "btc") return 0;
   return located.opts.kind === "inscription" ? 1 : located.opts.asset.utxos.length;
 }
 

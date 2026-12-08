@@ -6,13 +6,16 @@ export class Refusal extends Error {}
 
 const INSCRIPTION_RE = /^[0-9a-f]{64}i\d+$/;
 const RUNE_RE = /^(\d+(?:\.\d+)?):([A-Za-z•.]+)$/;
+const BTC_RE = /^(\d+)sat$/;
 
 export function parseAsset(text) {
   const t = String(text || "").trim();
   if (INSCRIPTION_RE.test(t)) return { kind: "inscription", id: t };
   const m = RUNE_RE.exec(t);
   if (m) return { kind: "rune", amount: m[1], rune: runeKey(m[2]) };
-  throw new Refusal(`the link's asset is not an inscription id or AMOUNT:RUNE (${t})`);
+  const b = BTC_RE.exec(t);
+  if (b && Number(b[1]) > 0) return { kind: "btc", sats: Number(b[1]) };
+  throw new Refusal(`the link's asset is not an inscription id, AMOUNT:RUNE or an amount of bitcoin (${t})`);
 }
 
 // One line per check, for the screen: [state, text] with state "ok" | "warn" | "info".
@@ -59,7 +62,12 @@ export async function locate({ network, link, wallet, chain, xverse, unisat, log
   const assetOutpoints = new Set();
   let summary;
 
-  if (asset.kind === "inscription") {
+  if (asset.kind === "btc") {
+    if (opts.reserve !== asset.sats) throw new Refusal("the link's reserve differs from its amount of bitcoin");
+    opts.asset = {};
+    summary = { label: `${asset.sats.toLocaleString("en-US")} sat of plain bitcoin` };
+    f.add("ok", "plain bitcoin: the lock output holds the amount itself, and its fees come out of it");
+  } else if (asset.kind === "inscription") {
     const votes = { xverse: await xverse.inscription(asset.id), unisat: await unisat.inscription(asset.id) };
     const found = Object.entries(votes).filter(([, v]) => v.found);
     for (const [name, v] of Object.entries(votes)) {

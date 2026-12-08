@@ -11,6 +11,7 @@ from .checks import Refusal
 
 INSCRIPTION_RE = re.compile(r"^[0-9a-f]{64}i\d+$")
 RUNE_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?):([A-Z•.]+)$")
+BTC_RE = re.compile(r"^([0-9]+)sat$|^([0-9]+(?:\.[0-9]{1,8})?)btc$")
 
 
 class OrdError(Refusal):
@@ -23,10 +24,16 @@ def rune_key(name):
 
 
 def parse_asset(text):
-    """'<txid>i<n>' -> ('inscription', id); 'AMOUNT:RUNE' -> ('rune', (Decimal amount, RUNE))."""
+    """'<txid>i<n>' -> inscription; 'AMOUNT:RUNE' -> rune; '50000sat' or '0.0005btc' -> plain bitcoin."""
     text = text.strip()
     if INSCRIPTION_RE.match(text):
         return {"kind": "inscription", "id": text}
+    m = BTC_RE.match(text.lower())
+    if m:
+        sats = int(m.group(1)) if m.group(1) else int(Decimal(m.group(2)) * 100_000_000)
+        if sats <= 0:
+            raise Refusal("the amount of bitcoin must be positive")
+        return {"kind": "btc", "sats": sats}
     m = RUNE_RE.match(text)
     if m:
         try:
@@ -36,11 +43,16 @@ def parse_asset(text):
         if amount <= 0:
             raise Refusal("rune amount must be positive")
         return {"kind": "rune", "rune": rune_key(m.group(2)), "amount": str(amount)}
-    raise Refusal(f"--asset must be an inscription id (<txid>i<n>) or AMOUNT:RUNE, got {text!r}")
+    raise Refusal(f"--asset must be an inscription id (<txid>i<n>), AMOUNT:RUNE, or an amount of bitcoin "
+                  f"such as 50000sat, got {text!r}")
 
 
 def asset_label(asset):
-    return asset["id"] if asset["kind"] == "inscription" else f"{asset['amount']}:{asset['rune']}"
+    if asset["kind"] == "inscription":
+        return asset["id"]
+    if asset["kind"] == "btc":
+        return f"{asset['sats']}sat"
+    return f"{asset['amount']}:{asset['rune']}"
 
 
 class Ord:
@@ -122,6 +134,8 @@ class Ord:
     def wallet_has(self, asset):
         if asset["kind"] == "inscription":
             return any(i.get("inscription") == asset["id"] for i in self.wallet("inscriptions"))
+        if asset["kind"] == "btc":
+            return int(self.wallet("balance").get("cardinal") or 0) >= asset["sats"]
         bal = self.wallet("balance").get("runes") or {}
         have = {rune_key(k): Decimal(str(v)) for k, v in bal.items()}
         return have.get(asset["rune"], Decimal(0)) >= Decimal(asset["amount"])
@@ -132,8 +146,11 @@ class Ord:
 
     def send(self, asset, address, postage, fee_rate):
         """ord wallet send; returns the txid. The postage sets the lock output's value (the fee reserve)."""
-        what = asset["id"] if asset["kind"] == "inscription" else f"{asset['amount']}:{asset['rune']}"
-        r = self.wallet("send", "--fee-rate", f"{fee_rate:g}", "--postage", f"{int(postage)}sat", address, what)
+        if asset["kind"] == "btc":                 # plain bitcoin: the amount is the lock output's value
+            r = self.wallet("send", "--fee-rate", f"{fee_rate:g}", address, f"{asset['sats']}sat")
+        else:
+            what = asset["id"] if asset["kind"] == "inscription" else f"{asset['amount']}:{asset['rune']}"
+            r = self.wallet("send", "--fee-rate", f"{fee_rate:g}", "--postage", f"{int(postage)}sat", address, what)
         txid = r.get("txid")
         if not (isinstance(txid, str) and re.fullmatch(r"[0-9a-f]{64}", txid)):
             raise OrdError("ord wallet send returned no txid")

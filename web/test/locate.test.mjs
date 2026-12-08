@@ -29,6 +29,8 @@ test("asset text", () => {
   assert.deepEqual(parseAsset(IID), { kind: "inscription", id: IID });
   assert.deepEqual(parseAsset("7:RELIQUARYTESTRUNE"), { kind: "rune", amount: "7", rune: "RELIQUARYTESTRUNE" });
   assert.throws(() => parseAsset("hello"), Refusal);
+  assert.deepEqual(parseAsset("50000sat"), { kind: "btc", sats: 50000 });
+  assert.throws(() => parseAsset("0sat"), Refusal);
 });
 
 test("an Xverse UTXO", () => {

@@ -19,6 +19,7 @@ import threading
 import time
 import unittest
 import urllib.parse
+from decimal import Decimal
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 from reliq import market, nostr
@@ -188,6 +189,49 @@ class Market(StandCase):
         evs = nostr.Relays([self.relay.url]).query([{"ids": [self.meta(vid)["listing"]["id"]]}])
         self.assertEqual(nostr.tag(evs[0], "status"), "sold")
         self.assert_refused(["market", "accept", vid, bad], stdin=f"sell\n{P1}\n", contains="already has a spend")
+
+    def test_runes_sold_into_a_new_lock(self):
+        """Runes: the deal has no runestone, so the lock's runes all go to output 0, the buyer's new lock."""
+        vid, m = self.lock_in(f"100:{self.rune}")
+        payout = self.bw("getnewaddress", "", "bech32")
+        r = self.reliq("market", "sell", vid, "--price", "20000", "--payout", payout)
+        self.assertIn(f"listed 100:{self.rune}", r.stdout)
+        lst = self.meta(vid)["listing"]
+        evs = nostr.Relays([self.relay.url]).query([{"ids": [lst["id"]]}])
+        self.assertEqual((nostr.tag(evs[0], "kind"), nostr.tag(evs[0], "rune")), ("rune", self.rune))
+
+        buyer = self.reliq_as(self.buyer_home, "market", "buy", lst["id"], "--level", LEVEL)
+        buyer.stdin.write(f"{P2}\n{P2}\ncopied\n")
+        buyer.stdin.flush()
+        lines = []
+        for line in buyer.stdout:
+            lines.append(line)
+            if "#buy?" in line:
+                break
+        link = next((l for l in lines if "#buy?" in l), None)
+        self.assertIsNotNone(link, "".join(lines))
+        new_lock = re.search(r"lock=([a-z0-9]+)", link).group(1)
+        out_rest = []
+        reader = threading.Thread(target=lambda: out_rest.extend(buyer.stdout), daemon=True)
+        reader.start()
+
+        offer = self.make_offer(m, lst, new_lock)
+        oid = self.publish_offer(offer, lst["coordinate"])
+        r = self.reliq("market", "accept", vid, oid, stdin=f"sell\n{P1}\n")
+        self.assertIn("the runes land in its output 0", r.stdout)
+        sm = self.meta(vid)
+        self.assertEqual(sm["state"], "spent")
+        self.assertEqual(self.ord.output_runes(f"{sm['spend_txid']}:0"), {self.rune: Decimal(100)})
+
+        self.assertEqual(buyer.wait(timeout=600), 0, "".join(out_rest) + buyer.stderr.read())
+        reader.join(5)
+        for f in (buyer.stdin, buyer.stdout, buyer.stderr):
+            f.close()
+        bv = os.listdir(os.path.join(self.buyer_home, "regtest"))[0]
+        with open(os.path.join(self.buyer_home, "regtest", bv, "meta.json")) as f:
+            bm = json.load(f)
+        self.assertEqual((bm["state"], bm["address"], bm["asset"]["kind"]), ("funded", new_lock, "rune"))
+        self.assertEqual(bm["outpoint"], f"{sm['spend_txid']}:0")
 
     def test_browser_lock_bought_and_spent(self):
         """A buyer without reliq: the page makes the lock (web/src/pqsblock.js, run here by node), the vault file goes
@@ -364,8 +408,14 @@ class Market(StandCase):
                          and os.path.exists(os.path.join(ROOT, "site", "index.html")),
                          "needs Node.js, PLAYWRIGHT_CORE and a built site/")
     def test_buy_page_makes_the_lock(self):
+        self._page_makes_the_lock("inscription")
+
+    def test_buy_page_makes_the_lock_runes(self):
+        self._page_makes_the_lock("rune")
+
+    def _page_makes_the_lock(self, kind):
         """A buyer with no reliq at all: the page makes the lock, the vault file downloads, the offer goes out, the
-        seller accepts; afterwards reliq import takes the file in and reliq sees the inscription in that lock."""
+        seller accepts; afterwards reliq import takes the file in and reliq sees the asset in that lock."""
         from tests.fake_public import FakePublic
 
         class Quiet(SimpleHTTPRequestHandler):
@@ -379,8 +429,8 @@ class Market(StandCase):
         self.addCleanup(fake.stop)
         self.addCleanup(site.shutdown)
 
-        iid = self.inscribe("reliquary page-made lock e2e")
-        vid, m = self.lock_in(iid)
+        asset = self.inscribe("reliquary page-made lock e2e") if kind == "inscription" else f"100:{self.rune}"
+        vid, m = self.lock_in(asset)
         payout = self.bw("getnewaddress", "", "bech32m")
         self.reliq("market", "sell", vid, "--price", "30000", "--payout", payout)
         lst = self.meta(vid)["listing"]
@@ -432,6 +482,9 @@ class Market(StandCase):
         with open(os.path.join(self.buyer_home, "regtest", doc["id"], "meta.json")) as f:
             bm = json.load(f)
         self.assertEqual((bm["state"], bm["address"], bm["outpoint"], bm["level"]), ("funded", new_lock, f"{txid}:0", 80))
+        self.assertEqual(bm["asset"]["kind"], kind)
+        if kind == "rune":
+            self.assertEqual(self.ord.output_runes(f"{txid}:0"), {self.rune: Decimal(100)})
 
 
 def lst_coord(case, vid):

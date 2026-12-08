@@ -133,7 +133,7 @@ export function buildDeposit(o) {
     if (leftover) outputs.push({ address: o.ordinalsAddress, value: DUST, type: addressType(o.ordinalsAddress, o.network), role: "rune-change" });
     // indexes: 0 lock, 1 rune change (if any), then BTC change, then the runestone; the edict names output 0 only
     stone = runestone({ block, tx, amount: want, output: 0, pointer: leftover ? 1 : undefined });
-  } else {
+  } else if (o.kind !== "btc") {                        // plain bitcoin: no asset input, the lock output is it
     throw new Error(`unknown asset kind ${o.kind}`);
   }
 

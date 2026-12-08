@@ -65,8 +65,8 @@ def market_link(ctx, path, **q):
 def cmd_sell(ctx, v, args, say, verify_asset_at):
     m = v.meta
     check_can_build_spend(m)
-    if m["asset"]["kind"] != "inscription":
-        raise Refusal("the market takes inscriptions only for now")
+    if m["asset"]["kind"] not in market.SELLABLE:
+        raise Refusal(f"the market takes inscriptions and runes, not {m['asset']['kind']}")
     if args.price is None or args.price < 1_000:
         raise Refusal("--price is required, in sats, at least 1,000")
     if not args.payout:
@@ -169,7 +169,9 @@ def cmd_accept(ctx, v, args, say, warn, broadcast_and_finish):
     pq = Pqsb(ctx.cfg, market=True)
     pq.check_deals(ctx.network)
     say(f"\nsell {asset_label(m['asset'])} for {lst['price']:,} sat to {lst['payout']}")
-    say(f"  the buyer's new address  {s['buyer']}  (the inscription lands at offset {s['offset_after']:,})")
+    lands = (f"the inscription lands at offset {s['offset_after']:,}" if m["asset"]["kind"] == "inscription"
+             else "the runes land in its output 0")
+    say(f"  the buyer's new address  {s['buyer']}  ({lands})")
     say(f"  market fee {s['fee']:,} sat and miner fee {s['miner_fee']:,} sat ({s['rate']:.1f} sat/vB) paid by the buyer")
     say("The lock signs this deal and nothing else, ever. If the buyer spends their inputs before it confirms,")
     say("the deal fails and the asset stays in a lock that has signed once (move it out with care, see the docs).")
@@ -209,7 +211,8 @@ def cmd_accept(ctx, v, args, say, warn, broadcast_and_finish):
         if json.loads(changed).get("spent_by") != txid:
             raise Refusal("PQSB did not record the deal in its lock file; not using it")
         v.write_file("spend.hex", (raw + "\n").encode())
-        v.save(state="spent-pending", spend_txid=txid, spend_to=s["buyer"], spend_offset=s["offset_after"],
+        v.save(state="spent-pending", spend_txid=txid, spend_to=s["buyer"],
+               spend_offset=s["offset_after"] if m["asset"]["kind"] == "inscription" else 0,
                spend_fee=s["miner_fee"], spend_rate=s["rate"], spend_to_vault=None, pqsb_checks=pchecks,
                lock_enc_has_spend=False, sale={"offer": args.offer, "price": lst["price"], "payout": lst["payout"],
                                                "fee": s["fee"]})
@@ -270,12 +273,13 @@ def cmd_buy(ctx, args, say, warn, make_lock, confirm_backup, wait_for_deposit, f
         raise Refusal(f"the listing is for {get('network')}, not {ctx.network}")
     if get("status") != "active":
         raise Refusal(f"the listing is {get('status')}")
-    asset = {"kind": "inscription", "id": get("asset")}
+    asset = market.asset_of_listing(get)
     lock_addr, outpoint = get("d"), get("outpoint")
     o = ctx.chain.outspent(outpoint)
     if not o or not o["unspent"]:
         raise Refusal(f"the listed lock's output {outpoint} is spent or unknown: the listing is stale")
-    verify_asset_at(ctx, asset, outpoint, lock_addr, expect_offset=int(get("offset")))
+    verify_asset_at(ctx, asset, outpoint, lock_addr,
+                    expect_offset=int(get("offset")) if asset["kind"] == "inscription" else None)
     price = int(get("price"))
     level = args.level or 80
     check_level(level)
@@ -284,7 +288,7 @@ def cmd_buy(ctx, args, say, warn, make_lock, confirm_backup, wait_for_deposit, f
                                          "pqsb_commit": ctx.pqsb.version(), "reliq_version": __version__,
                                          "buy": {"listing": ev["id"], "price": price, "lock": lock_addr,
                                                  "outpoint": outpoint}})
-    say(f"vault {v.id} ({ctx.network}): your new lock, which the inscription moves into")
+    say(f"vault {v.id} ({ctx.network}): your new lock, which {asset_label(asset)} moves into")
     make_lock(ctx, v, level)
     return buy_wait(ctx, v, say, confirm_backup, wait_for_deposit, finish_funding)
 
