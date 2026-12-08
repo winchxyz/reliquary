@@ -31,6 +31,18 @@ function context(p) {
   return { net, p, relays: relaysFor({ ...p, net }), chain: new Chain(svc), xverse: new Xverse(svc) };
 }
 
+// A picture of the inscription: Xverse's thumbnail (a plain image whatever the content type, so no inscription
+// script runs on this page), linking to the full inscription on ordinals.com. Mainnet only; nothing if it fails.
+const THUMB = { mainnet: "https://ord.xverse.app/thumbnail/" };
+function preview(ctx, id, big) {
+  if (!THUMB[ctx.net] || !/^[0-9a-f]{64}i\d+$/.test(id || "")) return null;
+  const box = h(big ? "a.preview.big" : "a.preview", { href: `https://ordinals.com/inscription/${id}`, target: "_blank",
+    rel: "noopener", title: "open the inscription on ordinals.com" });
+  box.append(h("img", { src: THUMB[ctx.net] + id, alt: `inscription ${id}`, loading: "lazy", referrerpolicy: "no-referrer",
+    onerror: () => box.remove() }));
+  return box;
+}
+
 const keep = (p) => ["api", "relay"].filter((k) => p[k]).map((k) => `&${k}=${encodeURIComponent(p[k])}`).join("");
 
 // Is the listing still real? Its lock output unspent, and the indexer shows the inscription in it.
@@ -85,6 +97,7 @@ export async function startMarket(p) {
 function listingCard(ctx, L) {
   const state = h("span.t", "checking …");
   const card = h("div.listing",
+    preview(ctx, L.asset),
     h("dl.kv",
       h("dt", "inscription"), h("dd", L.asset),
       h("dt", "price"), h("dd", `${sat(L.price)} + market fee ${sat(L.fee)}`),
@@ -136,6 +149,7 @@ async function stepListing(ctx) {
       body: [
         h("p", "Compare it with the lock address reliq market buy printed, all of it. The inscription moves into it."),
         addressBlock(ctx.newLock),
+        preview(ctx, L.asset, true),
         h("dl.kv",
           h("dt", "inscription"), h("dd", L.asset),
           h("dt", "price"), h("dd", `${sat(L.price)} to the seller`),
