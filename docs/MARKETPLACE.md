@@ -27,10 +27,20 @@ reliq market accept <vault> <offer id>                         # the lock signs 
 reliq market unlist <vault>                                    # mark the listing withdrawn
 ```
 
-The buyer:
+The buyer, two ways:
+
+- **On the page alone.** `#market` → buy. The page makes the buyer's lock in the browser (`web/src/pqsblock.js`: the
+  same level-80 lock PQSB makes, secrets from `crypto.getRandomValues`), encrypts it with the buyer's passphrase exactly
+  as reliq does (scrypt N=2^17, AES-256-GCM, the vault id and network as associated data), and saves it as a vault file
+  (`reliquary-vault-<id>.json`). The buyer must download it before the wallet step. To move the inscription later:
+  `reliq import <file>` (checks the passphrase, has PQSB rebuild the lock from its secrets and compare the script,
+  re-derives the address), then `reliq market buy --resume <id>` marks the vault funded, and `reliq out` works as for
+  any vault. Or the desktop app's "import a vault file".
+- **With reliq.** `reliq market buy <listing id>` makes the lock in reliq and prints the page link with `lock=`.
 
 ```
 reliq market buy <listing id>      # makes the buyer's new lock (backup, as for reliq in), prints the page link
+reliq import <vault file>          # a lock the page made, into $RELIQ_HOME
 ```
 
 On the page (`#buy?…`) the buyer checks the new lock address against the terminal, connects UniSat or Xverse, and
@@ -51,8 +61,13 @@ it checks the buyer's inputs again; after signing, that the signed deal is the o
 the nonce filled in.
 
 Tests: `tests/test_market.py` on regtest (an offer from a Core wallet; one built by `web/src/market.js`; the whole
-buy page in Chromium with a stand-in wallet), the `check_deal` refusals offline in `tests/test_units.py`, and
-`web/test/market.test.mjs`.
+buy page in Chromium with a stand-in wallet, with reliq's lock and with the page's own; a page-made lock imported,
+bought into and spent by PQSB's solver), the `check_deal` refusals offline in `tests/test_units.py`, and
+`web/test/market.test.mjs`, `web/test/pqsblock.test.mjs`.
+
+The desktop app (`desktop/`, Tauri) is a window over reliq for the seller's side and for imports: list, sell, offers,
+accept, unlist, move out, import a vault file. It runs reliq in WSL on Windows and passes the passphrase to reliq's
+stdin; it needs reliq and PQSB installed as the README says.
 
 ## Why an ordinary ordinals marketplace does not work here
 
@@ -150,6 +165,10 @@ How it was checked:
   client can leave it out. Every P2P market has this.
 
 ## Risks
+
+- **A lock made by the page** is only as safe as the page's JavaScript that day: the secrets are made in the tab and
+  encrypted before they leave it, but whoever can change the served page (GitHub Pages, this repository) could change
+  how they are made. reliq's lock never depends on the page. Buyers who want that use `reliq market buy`.
 
 - **The buyer spends their inputs during the seller's search.** The deal transaction is then invalid. If the
   seller's broadcast already reached a node or mempool.space, that party has seen one signature of the lock.

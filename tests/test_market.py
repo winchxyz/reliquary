@@ -189,6 +189,57 @@ class Market(StandCase):
         self.assertEqual(nostr.tag(evs[0], "status"), "sold")
         self.assert_refused(["market", "accept", vid, bad], stdin=f"sell\n{P1}\n", contains="already has a spend")
 
+    def test_browser_lock_bought_and_spent(self):
+        """A buyer without reliq: the page makes the lock (web/src/pqsblock.js, run here by node), the vault file goes
+        into reliq with reliq import, the deal lands in that lock, and reliq out spends it with PQSB's solver."""
+        if not node_bin():
+            self.skipTest("needs Node.js")
+        iid = self.inscribe("reliquary browser lock test")
+        vid, m = self.lock_in(iid)
+        payout = self.bw("getnewaddress", "", "bech32")
+        self.reliq("market", "sell", vid, "--price", "20000", "--payout", payout)
+        lst = self.meta(vid)["listing"]
+
+        vf = os.path.join(self.tmp.name, "vault-file.json")
+        r = subprocess.run([node_bin(), node_path(os.path.join(ROOT, "web", "test", "make-vault.mjs")), node_path(vf),
+                            "regtest", LEVEL, json.dumps({"kind": "inscription", "id": iid}),
+                            json.dumps({"listing": lst["id"], "price": lst["price"], "lock": m["address"],
+                                        "outpoint": m["outpoint"]})],
+                           input=P2 + "\n", capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        made = json.loads(r.stdout)
+        new_lock = made["address"]
+
+        def imp(stdin, expect=0):
+            p = self.reliq_as(self.buyer_home, "import", vf)
+            out, err = p.communicate(stdin, timeout=300)
+            self.assertEqual(p.returncode, expect, out + err)
+            return out + err
+        self.assertIn("wrong passphrase", imp(P1 + "\n", expect=2))
+        self.assertIn("script matches", imp(P2 + "\n"))
+        self.assertIn("already here", imp(P2 + "\n", expect=2))
+
+        good_tx = self.make_offer(m, lst, new_lock)
+        good = self.publish_offer(good_tx, lst["coordinate"])
+        buyer = self.reliq_as(self.buyer_home, "market", "buy", "--resume", made["id"])
+        buyer.stdin.write("copied\n")
+        buyer.stdin.flush()
+        r = self.reliq("market", "accept", vid, good, stdin="sell\n" + P1 + "\n")
+        self.assertIn("listing marked sold", r.stdout)
+        out, err = buyer.communicate(timeout=600)
+        self.assertEqual(buyer.returncode, 0, out + err)
+        with open(os.path.join(self.buyer_home, "regtest", made["id"], "meta.json")) as f:
+            bm = json.load(f)
+        self.assertEqual((bm["state"], bm["address"], bm["made_by"]), ("funded", new_lock, "page"))
+
+        # the browser-made lock spends with PQSB's solver like any other
+        dest = self.bw("getnewaddress", "", "bech32m")
+        p = self.reliq_as(self.buyer_home, "out", made["id"], "--to", dest)
+        out, err = p.communicate(P2 + "\n", timeout=1800)
+        self.assertEqual(p.returncode, 0, out + err)
+        with open(os.path.join(self.buyer_home, "regtest", made["id"], "meta.json")) as f:
+            self.assertEqual(json.load(f)["state"], "spent")
+
     # ---------------------------------------------------------------- the page's half, built by web/src/market.js
     def page(self, req):
         r = subprocess.run([node_bin(), node_path(os.path.join(ROOT, "web", "test", "market-cli.mjs"))],
@@ -308,6 +359,79 @@ class Market(StandCase):
             f.close()
         loc = self.where(iid)
         self.assertEqual((loc["outpoint"], loc["address"], loc["offset"]), (f"{txid}:0", new_lock, 600 + m["offset"]))
+
+    @unittest.skipUnless(node_bin() and os.environ.get("PLAYWRIGHT_CORE")
+                         and os.path.exists(os.path.join(ROOT, "site", "index.html")),
+                         "needs Node.js, PLAYWRIGHT_CORE and a built site/")
+    def test_buy_page_makes_the_lock(self):
+        """A buyer with no reliq at all: the page makes the lock, the vault file downloads, the offer goes out, the
+        seller accepts; afterwards reliq import takes the file in and reliq sees the inscription in that lock."""
+        from tests.fake_public import FakePublic
+
+        class Quiet(SimpleHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+        fake = FakePublic(self.cfg)
+        base = fake.start()
+        site = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=os.path.join(ROOT, "site")))
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        self.addCleanup(fake.stop)
+        self.addCleanup(site.shutdown)
+
+        iid = self.inscribe("reliquary page-made lock e2e")
+        vid, m = self.lock_in(iid)
+        payout = self.bw("getnewaddress", "", "bech32m")
+        self.reliq("market", "sell", vid, "--price", "30000", "--payout", payout)
+        lst = self.meta(vid)["listing"]
+
+        pay = self.ord.receive()
+        for sats in (600, 80_000):
+            self.ord.wallet("send", "--fee-rate", "1", pay, f"{sats}sat")
+        self.mine()
+        url = (f"http://127.0.0.1:{site.server_address[1]}/#buy?"
+               + urllib.parse.urlencode({"net": "regtest", "listing": lst["id"], "api": base, "relay": self.relay.url,
+                                         "fee": self.fee_addr}))
+        vf = os.path.join(self.tmp.name, "page-vault.json")
+        opt = {"wallet": "xverse", "api": base, "ordinals": pay, "payment": pay,
+               "playwright": os.environ["PLAYWRIGHT_CORE"], "makeLock": {"passphrase": P2, "out": node_path(vf)}}
+        if os.environ.get("RELIQ_E2E_SHOTS"):
+            opt["shots"] = os.environ["RELIQ_E2E_SHOTS"]
+        drv = subprocess.Popen([node_bin(), node_path(os.path.join(ROOT, "web", "test", "e2e-market.mjs")), url,
+                                json.dumps(opt)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        offers = []
+        for _ in range(360):
+            if drv.poll() is not None:
+                break
+            offers = nostr.Relays([self.relay.url]).query([{"kinds": [market.OFFER_KIND], "#a": [lst["coordinate"]]}])
+            if offers:
+                break
+            time.sleep(0.5)
+        if not offers:
+            drv.kill()
+            self.fail(f"the page made no offer: {drv.stdout.read()[-1500:]}" + drv.stderr.read()[-1500:])
+        with open(vf) as f:
+            doc = json.load(f)
+        new_lock = doc["address"]
+        r = self.reliq("market", "offers", vid)
+        self.assertRegex(r.stdout, rf"{offers[0]['id']}\s+ok: to {new_lock}")
+        self.reliq("market", "accept", vid, offers[0]["id"], stdin="sell\n" + P1 + "\n")
+        txid = self.meta(vid)["spend_txid"]
+        out, err = drv.communicate(timeout=120)
+        lines = [json.loads(l) for l in out.splitlines() if l.startswith("{")]
+        self.assertEqual(lines[0], {"offer": "sent", "errors": []}, err[-1500:])
+        self.assertEqual(lines[-1].get("accepted"), txid, lines[-1].get("error"))
+
+        # later, on a machine with reliq: import the file, and reliq marks the vault funded
+        p = self.reliq_as(self.buyer_home, "import", vf)
+        o, e = p.communicate(P2 + "\n", timeout=300)
+        self.assertEqual(p.returncode, 0, o + e)
+        p = self.reliq_as(self.buyer_home, "market", "buy", "--resume", doc["id"])
+        o, e = p.communicate("copied\n", timeout=600)
+        self.assertEqual(p.returncode, 0, o + e)
+        with open(os.path.join(self.buyer_home, "regtest", doc["id"], "meta.json")) as f:
+            bm = json.load(f)
+        self.assertEqual((bm["state"], bm["address"], bm["outpoint"], bm["level"]), ("funded", new_lock, f"{txid}:0", 80))
 
 
 def lst_coord(case, vid):

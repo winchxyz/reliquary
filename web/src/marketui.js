@@ -10,6 +10,7 @@ import {
   buildCancel, buildOffer, buildPrep, latestListings, marketFee, offerEvent, offerFromSigned, publishRelays, queryRelays,
 } from "./market.js";
 import { app, sat, h, addressBlock, logView, screen, errorBox } from "./ui.js";
+import { generateLock, lockAddress, lockJson, encryptLock, decryptLock, newVaultId, vaultFile } from "./pqsblock.js";
 import * as btc from "@scure/btc-signer";
 import { base64 } from "@scure/base";
 
@@ -103,8 +104,10 @@ function listingCard(ctx, L) {
       h("dt", "price"), h("dd", `${sat(L.price)} + market fee ${sat(L.fee)}`),
       h("dt", "lock"), h("dd", `${short(L.lock)} · level ${L.level} · ${L.status}`),
       h("dt", "state"), h("dd", state)),
-    h("p", { style: "color:var(--dim)" }, "To buy, make your own lock first. reliq prints the link that continues here:"),
-    h("pre.block", `reliq market buy ${L.id} --network ${ctx.net}${ctx.net === "mainnet" ? " --mainnet-i-understand" : ""}`));
+    h("div.actions", h("a.btn.primary", { href: `#buy?net=${ctx.net}&listing=${L.id}${keep(ctx.p)}` }, "buy")),
+    h("details",
+      h("summary", "or buy with reliq in a terminal"),
+      h("pre.block", `reliq market buy ${L.id} --network ${ctx.net}${ctx.net === "mainnet" ? " --mainnet-i-understand" : ""}`)));
   verifyListing(ctx, L).then((v) => { state.textContent = v.ok ? (v.note || "the lock holds it") : v.why; })
     .catch((e) => { state.textContent = `could not check: ${e.message}`; });
   return card;
@@ -116,14 +119,14 @@ export async function startBuy(p) {
   let ctx;
   try {
     ctx = context(p);
-    if (!/^[0-9a-f]{64}$/.test(p.listing || "")) throw new Error("this link has no listing. Use the link reliq market buy printed.");
-    if (addressType(p.lock || "", ctx.net) !== "p2wsh") throw new Error("the lock in this link is not a P2WSH address");
+    if (!/^[0-9a-f]{64}$/.test(p.listing || "")) throw new Error("this link has no listing. Pick one on the market page.");
+    if (p.lock && addressType(p.lock, ctx.net) !== "p2wsh") throw new Error("the lock in this link is not a P2WSH address");
     if (!FEE_ADDRESS[ctx.net] && !(ctx.net === "regtest" && p.fee)) throw new Error(`the market is not open on ${ctx.net} yet`);
     ctx.feeAddress = FEE_ADDRESS[ctx.net] || p.fee;
   } catch (e) {
     return screen({ title: "This link does not work", body: [errorBox(e.message)], actions: [h("a.btn", { href: "#" }, "back")] });
   }
-  ctx.newLock = p.lock;
+  ctx.newLock = p.lock || null;           // none: the page makes the buyer's lock (stepMakeLock)
   stepListing(ctx);
 }
 
@@ -143,6 +146,7 @@ async function stepListing(ctx) {
     busy.remove();
     ctx.listing = L;
     ctx.lockOut = { script: v.out.scriptpubkey, value: v.out.value };
+    if (!ctx.newLock) return stepMakeLock(ctx, v);
     screen({
       steps: STEPS, at: 0,
       title: "Is this your new lock?",
@@ -163,6 +167,97 @@ async function stepListing(ctx) {
     busy.remove();
     log.add("err", e.message);
   }
+}
+
+// ---------------------------------------------------------------- the buyer's lock, made here
+// A level-80 PQSB lock made in this tab (web/src/pqsblock.js, the same lock PQSB makes), encrypted with the buyer's
+// passphrase as reliq encrypts it, and handed over as a vault file. The page keeps nothing but an encrypted copy in
+// this browser. Spending the lock later needs reliq and PQSB's solver: reliq import <the file>.
+const VAULTS = "reliquary-vaults";
+const MIN_PASSPHRASE = 8;
+
+function download(name, text) {
+  const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "application/json" })), download: name });
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+function listingFacts(L) {
+  return h("dl.kv",
+    h("dt", "inscription"), h("dd", L.asset),
+    h("dt", "price"), h("dd", `${sat(L.price)} to the seller`),
+    h("dt", "market fee"), h("dd", sat(marketFee(L.price))),
+    h("dt", "seller's lock"), h("dd", `${short(L.lock)} (level ${L.level})`));
+}
+
+function stepMakeLock(ctx, v, error) {
+  const L = ctx.listing;
+  const p1 = h("input", { type: "password", autocomplete: "new-password", placeholder: "passphrase, 8 characters or more" });
+  const p2 = h("input", { type: "password", autocomplete: "new-password", placeholder: "the same again" });
+  screen({
+    steps: STEPS, at: 0, title: "A new post-quantum lock for it",
+    body: [
+      preview(ctx, L.asset, true),
+      listingFacts(L),
+      v?.note ? h("p.t", v.note) : null,
+      h("p", "The inscription moves into a PQSB lock of your own, made here in this tab. The lock file is encrypted with your passphrase and saved as a file. Keep the file and the passphrase: without either, the inscription can never move again. Nobody can reset it."),
+      error ? errorBox(error) : null,
+      h("div.fields", p1, p2),
+    ],
+    actions: [
+      h("button.primary", { onclick: () => makeLock(ctx, p1.value, p2.value) }, "make my lock"),
+      h("a.btn", { href: "#market" }, "back"),
+    ],
+  });
+  p1.focus();
+}
+
+async function makeLock(ctx, pass1, pass2) {
+  if (pass1.length < MIN_PASSPHRASE) return stepMakeLock(ctx, null, `the passphrase needs at least ${MIN_PASSPHRASE} characters`);
+  if (pass1 !== pass2) return stepMakeLock(ctx, null, "the two passphrases differ");
+  const log = logView();
+  screen({ steps: STEPS, at: 0, title: "Making your lock", body: [log.el] });
+  const busy = log.add("busy", "making a level-80 lock and encrypting it (a few seconds) …");
+  try {
+    const L = ctx.listing;
+    const lock = generateLock(80);
+    const vaultId = newVaultId();
+    const address = lockAddress(lock, ctx.net);
+    const plain = lockJson(lock, ctx.net);
+    const lockEnc = await encryptLock(plain, pass1, vaultId, ctx.net);
+    if (await decryptLock(lockEnc, pass1, vaultId, ctx.net) !== plain) throw new Error("the encrypted lock does not read back");
+    const meta = { asset: { kind: "inscription", id: L.asset }, reserve: 0, level: 80, deposit: "deal",
+      buy: { listing: L.id, price: L.price, lock: L.lock, outpoint: L.outpoint } };
+    const file = vaultFile({ vaultId, network: ctx.net, address, level: 80, meta, lockEnc });
+    const all = JSON.parse(localStorage.getItem(VAULTS) || "{}");
+    all[vaultId] = { file, address, at: Date.now() };
+    localStorage.setItem(VAULTS, JSON.stringify(all));
+    busy.remove();
+    ctx.vault = { id: vaultId, file, name: `reliquary-vault-${vaultId}.json` };
+    ctx.newLock = address;
+    stepSaveLock(ctx);
+  } catch (e) {
+    busy.remove();
+    log.add("err", e.message);
+  }
+}
+
+function stepSaveLock(ctx) {
+  const ok = h("input", { type: "checkbox", id: "saved" });
+  const go = h("button.primary", { disabled: true, onclick: () => stepWallet(ctx) }, "continue");
+  ok.addEventListener("change", () => { go.disabled = !ok.checked; });
+  screen({
+    steps: STEPS, at: 0, title: "Save your lock file",
+    body: [
+      h("p", "Your new lock. The inscription moves here:"),
+      addressBlock(ctx.newLock),
+      h("p", "Download the file and keep a copy somewhere off this computer (a USB stick, your cloud). It is encrypted with your passphrase; this browser keeps an encrypted copy too, but do not count on it."),
+      h("div.actions", h("button", { onclick: () => download(ctx.vault.name, ctx.vault.file) }, `download ${ctx.vault.name}`)),
+      h("label.check", ok, " I saved the file, and I know my passphrase"),
+    ],
+    actions: [go],
+  });
 }
 
 function stepWallet(ctx, error) {
@@ -318,7 +413,9 @@ async function stepWaiting(ctx, offerId) {
     steps: STEPS, at: 5, title: "Offer sent. The seller decides.",
     body: [
       h("dl.kv", h("dt", "offer"), h("dd", offerId), h("dt", "your new lock"), h("dd", ctx.newLock)),
-      h("p", "When the seller accepts, their reliq signs the deal and broadcasts it. Your reliq is watching your new lock: it confirms the inscription arrived and marks your vault funded."),
+      h("p", ctx.vault
+        ? "When the seller accepts, their reliq signs the deal and broadcasts it. Keep this tab open to see it, or come back to the market later: the inscription lands in your lock either way."
+        : "When the seller accepts, their reliq signs the deal and broadcasts it. Your reliq is watching your new lock: it confirms the inscription arrived and marks your vault funded."),
       log.el,
     ],
     actions: [h("button", { onclick: () => stepCancel(ctx) }, "withdraw the offer")],
@@ -330,7 +427,16 @@ async function stepWaiting(ctx, offerId) {
       if (s.spent) {
         line.remove();
         const t = await ctx.chain.tx(s.txid);
-        if (t.vout[0]?.scriptpubkey_address === ctx.newLock) log.add("ok", `the seller accepted: ${s.txid}. Go back to your terminal.`);
+        if (t.vout[0]?.scriptpubkey_address === ctx.newLock) {
+          log.add("ok", `the seller accepted: ${s.txid}`);
+          app.querySelector(".screen .actions")?.remove();             // nothing to withdraw any more
+          if (ctx.vault) {
+            app.querySelector(".screen").append(
+              h("p", "The inscription is in your post-quantum lock once this confirms. To move it later, install reliq and take the vault in:"),
+              h("pre.block", `reliq import ${ctx.vault.name}${ctx.net === "mainnet" ? " --mainnet-i-understand" : ""}\nreliq market buy --resume ${ctx.vault.id}${ctx.net === "mainnet" ? " --mainnet-i-understand" : ""}`),
+              h("div.actions", h("button", { onclick: () => download(ctx.vault.name, ctx.vault.file) }, "download the lock file again")));
+          } else log.add("ok", "Go back to your terminal.");
+        }
         else log.add("err", "the seller's lock was spent by another transaction: the listing is gone. Withdraw your offer.");
         return;
       }

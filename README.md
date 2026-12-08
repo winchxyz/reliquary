@@ -111,6 +111,16 @@ of the buyer's in one transaction that also pays the seller. Listings and offers
 no server. `reliq market sell / offers / accept / unlist / buy`, and the page's `#market` and `#buy`. It needs the
 winchxyz fork of PQSB (`pqsb_market_home`). The market fee is 1% of the price, at least 1,000 sat, paid by the buyer. See [`docs/MARKETPLACE.md`](docs/MARKETPLACE.md).
 
+A buyer needs no terminal: on [`#market`](https://winchxyz.github.io/reliquary/#market) the page makes the buyer's lock
+in the browser and saves it as an encrypted vault file. `reliq import <file>` takes it in later.
+
+## The desktop app
+
+`desktop/` is a window over reliq: your vaults with their inscriptions, sell, offers, accept, unlist, move out, and
+import a vault file from the page. It runs reliq (in WSL on Windows), so reliq and PQSB must be installed as above.
+Installers are on the [releases page](https://github.com/winchxyz/reliquary/releases). Build it yourself with
+`npm --prefix desktop install` and `npm --prefix desktop run build`.
+
 ## Docs
 
 - [`docs/RESEARCH.md`](docs/RESEARCH.md) — how PQSB works and what follows from it

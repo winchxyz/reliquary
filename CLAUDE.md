@@ -59,12 +59,16 @@ reliq/            the package
   rawtx.py        whole transactions with witnesses, BIP 143 and BIP 341 sighashes, the buyer's signature check
   secp.py         secp256k1: BIP 340 Schnorr, ECDSA verify (pure Python, for Nostr and the buyer's signatures)
   nostr.py        Nostr events and a minimal WebSocket client for public relays
+  importer.py     reliq import: a vault file the page made (its lock checked by PQSB itself)
 tests/            test_units.py (offline), test_regtest.py (SPEC tests 1-5), test_public.py (public backend,
                   fake_public.py plays the services), test_deposit_page.py (the page's PSBT, real wallet),
                   test_page_e2e.py (the built page in Chromium), test_market.py (the market on regtest, with
                   fake_relay.py as the Nostr relay and the PQSB fork)
 web/              the page: src/ (deposit.js builds the PSBT, locate.js finds the asset, api.js, wallets.js,
-                  market.js + marketui.js the market, ui.js, app.js), test/ (node --test), build.mjs -> site/
+                  market.js + marketui.js the market, pqsblock.js a buyer's PQSB lock made in the browser,
+                  ui.js, app.js), test/ (node --test), build.mjs -> site/
+desktop/          the desktop app (Tauri v2): src-tauri/src/main.rs runs reliq (WSL on Windows), ui/ the screens;
+                  npm run build syncs the site's style.css and fonts into ui/ first
 site/             the built page, served by GitHub Pages; rebuild with npm --prefix web run build, never edit by hand
 scripts/          regtest-stand.sh: a local regtest node + ord + wallet + test rune
 docs/             this documentation

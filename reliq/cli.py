@@ -484,9 +484,26 @@ def cmd_market(args, home):
     return mc.cmd_unlist(ctx, v, args, say, warn)
 
 
+# ---------------------------------------------------------------- reliq import
+def cmd_import(args, home):
+    from .importer import cmd_import as run, read_vault_file
+    home.acquire()
+    ctx = Ctx(home, read_vault_file(args.file)["network"], args.mainnet_i_understand)
+    run(ctx, args.file, say)
+    return 0
+
+
 # ---------------------------------------------------------------- reliq list
+LIST_FIELDS = ("id", "network", "state", "level", "address", "asset", "value", "offset", "outpoint", "reserve", "deposit",
+               "listing", "spend_txid", "spend_to", "created", "updated", "made_by")
+
+
 def cmd_list(args, home):
     vaults = home.vaults(args.network)
+    if getattr(args, "json", False):            # for the desktop app: recorded state only, no network calls
+        print(json.dumps({"home": home.path, "vaults": [{k: v.meta.get(k) for k in LIST_FIELDS if k in v.meta}
+                                                         for v in vaults]}), flush=True)
+        return 0
     if not vaults:
         say(f"no vaults in {home.path}")
         return 0
@@ -594,6 +611,7 @@ def build_parser():
     s.add_argument("--mainnet-i-understand", action="store_true", help="required on mainnet")
     s = ms.add_parser("offers", help="show a listing's offers and whether each passes every check")
     s.add_argument("vault")
+    s.add_argument("--json", action="store_true", help="one JSON object on stdout (for the desktop app)")
     s.add_argument("--mainnet-i-understand", action="store_true", help="required on mainnet")
     s = ms.add_parser("accept", help="sign one offer with the lock and broadcast the deal")
     s.add_argument("vault")
@@ -609,9 +627,14 @@ def build_parser():
     s.add_argument("--level", type=int, default=None, help=f"PQSB level of your new lock (default {DEFAULT_LEVEL})")
     s.add_argument("--mainnet-i-understand", action="store_true", help="required on mainnet")
 
+    im = sub.add_parser("import", help="take in a vault file the page made (a purchase without reliq)")
+    im.add_argument("file")
+    im.add_argument("--mainnet-i-understand", action="store_true", help="required on mainnet")
+
     lst = sub.add_parser("list", help="show vaults")
     lst.add_argument("--network", default=None, choices=("regtest", "signet", "testnet", "mainnet"))
     lst.add_argument("--check", action="store_true", help="compare each vault with the chain and the indexer")
+    lst.add_argument("--json", action="store_true", help="the recorded vaults as JSON (for the desktop app)")
     return p
 
 
@@ -625,6 +648,8 @@ def main(argv=None):
             return cmd_out(args, home)
         if args.cmd == "market":
             return cmd_market(args, home)
+        if args.cmd == "import":
+            return cmd_import(args, home)
         return cmd_list(args, home)
     except Refusal as e:
         print(f"refused: {e}", file=sys.stderr, flush=True)

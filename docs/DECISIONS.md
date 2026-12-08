@@ -36,6 +36,8 @@ Add a dated line when something is decided or reversed. Keep the reason.
 | 2026-12-07 | No servers of ours: listings and offers on public Nostr relays, the page on GitHub Pages | Winch does not want to pay for or run servers |
 | 2026-12-07 | Listings are NIP-99 (kind 30402) signed by reliq's own Nostr key; offers are kind 8580 events signed by a throwaway key, content = the deal's raw hex | The seller's reliq can find offers by the listing's coordinate; a buyer needs no Nostr identity |
 | 2026-12-07 | The buyer's reliq makes the new lock first (`reliq market buy`); the page only builds and signs the offer | The buyer's lock secrets never touch the page, as with deposits |
+| 2026-12-08 | The page may make the buyer's lock too (`web/src/pqsblock.js`), as a vault file for `reliq import`; `reliq market buy` stays | A buyer without a terminal can buy. The lock is PQSB's own layout, checked by PQSB on import and in a regtest spend; the risk (trusting the served page) is in MARKETPLACE.md |
+| 2026-12-08 | A desktop app (`desktop/`, Tauri) runs reliq rather than reimplementing it | One implementation of every check; the app only collects answers and shows output |
 | 2026-12-07 | Market fee: 1% of the price (min 1,000 sat) to `bc1pv36szn00n502s0nn5d0zjfntgs367ph7pw2s6575yvlhsf273qlsnh7dan`; the market is open on mainnet | Winch gave the address; the size is the proposed default |
 
 ## Open

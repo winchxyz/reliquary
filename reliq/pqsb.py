@@ -101,6 +101,19 @@ class Pqsb:
                 raise PqsbError(f"the PQSB at {self.home} has no working consensus verifier, and PQSB signs no "
                                 "mainnet deal without one: build it with cargo build --release in its verifier/ folder")
 
+    def check_lock(self, lock_path):
+        """PQSB loads a lock file it did not write (one the page made): from_json rebuilds the lock from the secrets,
+        refuses a script that differs, and Lock's own checks refuse secrets that break the setup rules."""
+        code = ("import json, sys\n"
+                "from qsb2 import p2wsh_pins\n"
+                "lock = p2wsh_pins.from_json(json.load(open(sys.argv[1])))\n"
+                "print(lock.ops(), lock.n, lock.k, *lock.D)\n")
+        r = subprocess.run([self.python, "-c", code, lock_path], cwd=self.home, capture_output=True, text=True,
+                           env=self._env(), timeout=120)
+        if r.returncode != 0:
+            raise PqsbError(f"PQSB refuses this lock file: {_tail(_scrub(r.stderr, (os.path.dirname(lock_path),)))}")
+        return r.stdout.split()
+
     def sign_deal(self, lock_path, deal_path, index, amount, funding_path):
         """The lock's signature in a deal (fork: p2wsh sign-deal). Returns (raw hex, txid, checks dict)."""
         tmp = os.path.dirname(lock_path)

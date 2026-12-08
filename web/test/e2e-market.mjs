@@ -76,9 +76,24 @@ async function until(locator, timeout) {
 }
 try {
   await page.goto(url);
-  await until(page.getByText("Is this your new lock?"), 60000);
-  await shot("1-lock");
-  await page.getByRole("button", { name: "it matches" }).click();
+  if (opt.makeLock) {
+    // no reliq: the page makes the lock, the vault file is downloaded to opt.makeLock.out
+    await until(page.getByText("A new post-quantum lock for it"), 60000);
+    await shot("1-make");
+    await page.getByPlaceholder("passphrase, 8 characters or more").fill(opt.makeLock.passphrase);
+    await page.getByPlaceholder("the same again").fill(opt.makeLock.passphrase);
+    await page.getByRole("button", { name: "make my lock" }).click();
+    await until(page.getByText("Save your lock file"), 120000);
+    await shot("1-save");
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^download / }).click()]);
+    await dl.saveAs(opt.makeLock.out);
+    await page.getByLabel(/I saved the file/).check();
+    await page.getByRole("button", { name: "continue" }).click();
+  } else {
+    await until(page.getByText("Is this your new lock?"), 60000);
+    await shot("1-lock");
+    await page.getByRole("button", { name: "it matches" }).click();
+  }
   await page.getByRole("button", { name: opt.wallet === "unisat" ? /UniSat/ : /Xverse/ }).click();
   await until(page.getByText("Review the offer"), 120000);
   await shot("2-review");

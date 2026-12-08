@@ -124,6 +124,17 @@ def judge(ctx, v, ev):
 
 
 def cmd_offers(ctx, v, args, say):
+    if getattr(args, "json", False):
+        rows = []
+        for ev in fetch_offers(ctx, v, lambda *_: None):
+            try:
+                _, s = judge(ctx, v, ev)
+                rows.append({"id": ev["id"], "ok": True, "buyer": s["buyer"], "miner_fee": s["miner_fee"],
+                             "rate": round(s["rate"], 2), "created_at": ev.get("created_at")})
+            except market.DealRefused as e:
+                rows.append({"id": ev["id"], "ok": False, "why": str(e), "created_at": ev.get("created_at")})
+        print(json.dumps({"vault": v.id, "listing": v.meta.get("listing"), "offers": rows}), flush=True)
+        return 0
     evs = fetch_offers(ctx, v, say)
     if not evs:
         say("no offers yet")
