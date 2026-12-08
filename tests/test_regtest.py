@@ -18,6 +18,7 @@ from decimal import Decimal
 from reliq import config, vault
 from reliq.btc import Node
 from reliq.ordx import Ord
+from tests.alkanes_stand import AlkanesCase
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STAND = os.environ.get("RELIQ_TEST_STAND", os.path.join(ROOT, "tests", "stand.json"))
@@ -35,7 +36,7 @@ def stand_available():
     return os.path.exists(STAND)
 
 
-class StandCase(unittest.TestCase):
+class StandCase(AlkanesCase, unittest.TestCase):
     """The stand and the helpers; tests/test_market.py uses them too."""
     @classmethod
     def setUpClass(cls):
@@ -145,6 +146,31 @@ class StandCase(unittest.TestCase):
     def where(self, iid):
         return self.ord.inscription(iid)
 
+    def lock_in_alkane(self, outpoint, asset, passphrase=P1):
+        """reliq in for an alkane: reliq waits for the deposit from the user's own wallet (ord's does not know
+        alkanes); here bitcoin-cli makes it, spending the whole output with no runestone."""
+        from tests.alkanes_stand import AlkanesStand
+        cfgp = os.path.join(self.home, "config.json")
+        cfg = json.loads(_read(cfgp))
+        cfg["networks"]["regtest"]["deposit_timeout"] = 1
+        with open(cfgp, "w") as f:
+            json.dump(cfg, f)
+        before = set(self.vaults())
+        r = self.reliq("in", "--asset", asset, "--level", LEVEL, stdin=f"{passphrase}\n{passphrase}\ncopied\n", expect=2)
+        self.assertIn("no deposit seen yet", r.stderr)
+        (vid,) = set(self.vaults()) - before
+        m = self.meta(vid)
+        AlkanesStand(self.cfg).send_outpoint(outpoint, m["address"], m["reserve"])
+        self.mine()
+        self.sync_alkanes()
+        del cfg["networks"]["regtest"]["deposit_timeout"]
+        with open(cfgp, "w") as f:
+            json.dump(cfg, f)
+        self.reliq("in", "--resume", vid, stdin="copied\n")
+        m = self.meta(vid)
+        self.assertEqual(m["state"], "funded")
+        return vid, m
+
 
 @unittest.skipUnless(stand_available(), f"no regtest stand config at {STAND}")
 class Regtest(StandCase):
@@ -216,6 +242,31 @@ class Regtest(StandCase):
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0]["scriptPubKey"]["address"], dest)
         self.assertGreater(round(out[0]["value"] * 1e8), 58_000)
+
+    def test_2d_alkane_wallet_lock_wallet(self):
+        """Alkanes: the whole output goes into the lock and out again with no runestone; each time the indexer
+        shows all of it in output 0."""
+        self.need_alkanes()
+        outpoint, amount = self.mint_diesel()
+        vid, m = self.lock_in_alkane(outpoint, f"{amount}@2:0")
+        self.assertEqual(m["asset"], {"kind": "alkane", "id": "2:0", "amount": str(amount)})
+        self.assertEqual(self.alk.at(m["outpoint"]), {"2:0": amount})
+        dest = self.wallet_address()
+        self.reliq("out", vid, "--to", dest, stdin=f"{P1}\n")
+        m = self.meta(vid)
+        self.assertEqual(m["state"], "spent")
+        self.mine()
+        self.sync_alkanes()
+        self.assertEqual(self.alk.at(f"{m['spend_txid']}:0"), {"2:0": amount})
+
+        # a lock that gets another amount than the vault says: reliq refuses to call it funded
+        outpoint, amount = self.mint_diesel()
+        with self.assertRaises(AssertionError):                # its reliq in --resume exits 2
+            self.lock_in_alkane(outpoint, f"{amount - 1}@2:0")
+        (bad,) = [v for v in self.vaults() if v != vid]
+        r = self.reliq("in", "--resume", bad, stdin="copied\n", expect=2)
+        self.assertIn(f"shows {amount} of 2:0", r.stderr)
+        self.assertNotEqual(self.meta(bad)["state"], "funded")
 
     def test_2c_brc20_transfer_refused(self):
         iid = self.inscribe('{"p":"brc-20","op":"transfer","tick":"rlqy","amt":"10"}')

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { hex } from "@scure/base";
 import {
-  FEE_ADDRESS, LISTING_KIND, TOPIC, buildOffer, latestListings, marketFee, parseListing, signEvent, validEvent,
+  FEE_ADDRESS, LISTING_KIND, TOPIC, assetLabel, buildOffer, latestListings, marketFee, parseListing, signEvent, validEvent,
 } from "../src/market.js";
 
 const SK = hex.decode("0000000000000000000000000000000000000000000000000000000000000003");
@@ -46,6 +46,11 @@ test("listings: parsed, odd ones dropped, newest wins", () => {
   assert.equal(parseListing(listingEvent({ kind: "rune", asset: "100:SOMERUNE", rune: "OTHERRUNE", amount: "100" })), null);
   assert.equal(parseListing(listingEvent({ kind: "rune", asset: "1e2:SOMERUNE", rune: "SOMERUNE", amount: "1e2" })), null);
   assert.equal(parseListing(listingEvent({ kind: "rune", asset: "100:SOMERUNE", rune: "SOMERUNE", amount: "100", offset: "5" })), null);
+  const K = parseListing(listingEvent({ kind: "alkane", asset: "5000000000@2:0", alkane: "2:0", amount: "5000000000" }));
+  assert.deepEqual([K.kind, K.alkane, K.amount, assetLabel(K)], ["alkane", "2:0", "5000000000", "5000000000 of 2:0"]);
+  assert.equal(parseListing(listingEvent({ kind: "alkane", asset: "5@2:0", alkane: "2:1", amount: "5" })), null);
+  assert.equal(parseListing(listingEvent({ kind: "alkane", asset: "0@2:0", alkane: "2:0", amount: "0" })), null);
+  assert.equal(parseListing(listingEvent({ kind: "alkane", asset: "5@2:0", alkane: "2:0", amount: "5", offset: "1" })), null);
   assert.equal(parseListing(listingEvent({ kind: "brc20" })), null);
   const newer = listingEvent({ status: "sold" }, 1_800_000_100);
   const got = latestListings([listingEvent(), newer]);

@@ -4,6 +4,7 @@
 //   indexers  Xverse (api-3.xverse.app): every UTXO of an address with its inscriptions and runes, one inscription
 //             UniSat open API: one inscription, the runes in one UTXO. Keyless, so it is often rate-limited;
 //             when it does not answer the page says so and goes on with Xverse alone.
+//             Its alkanes API (same keyless limits) tells the alkanes in an output (alkanes.js).
 //
 // Rule for the indexers (the same one reliq uses): at least one shows the asset where we expect it and none shows
 // it anywhere else.
@@ -35,7 +36,7 @@ export function parseJSONKeepAmounts(text) {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function fetchText(url, { method = "GET", body, timeout = 20000, tries = 3 } = {}) {
+export async function fetchText(url, { method = "GET", body, timeout = 20000, tries = 3 } = {}) {
   let last;
   for (let i = 0; i < tries; i++) {
     const ctl = new AbortController();
@@ -70,6 +71,10 @@ export class Chain {
 
   fees() {
     return this.json("/v1/fees/recommended");   // { fastestFee, halfHourFee, hourFee, economyFee, minimumFee }
+  }
+
+  height() {
+    return this.json("/blocks/tip/height");   // a bare number, which JSON.parse reads
   }
 
   utxos(address) {

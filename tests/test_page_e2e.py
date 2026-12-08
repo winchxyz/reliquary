@@ -116,6 +116,26 @@ class PageE2E(Public):
         self.reliq("out", vid, "--to", self.ord.receive(), stdin=f"{P1}\n")
         self.assertEqual(self.ord.wallet_rune_balance(self.rune), before)
 
+    def test_xverse_alkane_through_the_page(self):
+        """The page finds the UTXO holding exactly the alkane (UniSat's alkanes API, here the stand's indexer behind
+        the stand-in), spends it whole with no runestone, and reliq sees all of it in the lock."""
+        self.need_alkanes()
+        outpoint, amount = self.mint_diesel()
+        txid, vout = outpoint.split(":")
+        ordinals = self.node.call("getrawtransaction", txid, 1)["vout"][int(vout)]["scriptPubKey"]["address"]
+        payment = self.ord.receive()
+        self.fund_address(payment)
+        self.lock_in_external(f"{amount}@2:0", self.drive("xverse", ordinals, payment))
+        (vid,) = self.vaults()
+        m = self.meta(vid)
+        self.assertEqual((m["state"], m["fund_txid"]), ("funded", self.deposit_txid))
+        self.assertEqual(m["outpoint"], f"{self.deposit_txid}:0")
+        self.assertEqual(self.alk.at(m["outpoint"]), {"2:0": amount})
+        self.reliq("out", vid, "--to", self.ord.receive(), stdin=f"{P1}\n")
+        self.mine()
+        self.sync_alkanes()
+        self.assertEqual(self.alk.at(f"{self.meta(vid)['spend_txid']}:0"), {"2:0": amount})
+
 
 if __name__ == "__main__":
     unittest.main()

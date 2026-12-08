@@ -1,6 +1,7 @@
 // The page: landing (static HTML), #deposit?… (one step per screen), #check?lock=…
 import { buildDeposit, checkSigned, finalizeSigned, hopsLeft, spendFee, addressType } from "./deposit.js";
 import { services, Chain, Xverse, UniSat } from "./api.js";
+import { Alkanes } from "./alkanes.js";
 import { locate, parseAsset, Refusal } from "./locate.js";
 import { WALLETS, walletError } from "./wallets.js";
 
@@ -62,7 +63,7 @@ function startDeposit(p) {
       actions: [h("a.btn", { href: "#" }, "back")] });
   }
   const svc = services(link.net, link.api);
-  const ctx = { link, chain: new Chain(svc), xverse: new Xverse(svc), unisat: new UniSat(svc) };
+  const ctx = { link, chain: new Chain(svc), xverse: new Xverse(svc), unisat: new UniSat(svc), alkanes: new Alkanes(svc) };
   stepLock(ctx);
 }
 
@@ -77,7 +78,8 @@ function stepLock(ctx) {
       addressBlock(link.lock),
       h("dl.kv",
         h("dt", "asset"), h("dd", a.kind === "inscription" ? `inscription ${a.id}`
-          : a.kind === "btc" ? `${sat(a.sats)} of plain bitcoin` : `${a.amount} ${a.rune}`),
+          : a.kind === "btc" ? `${sat(a.sats)} of plain bitcoin`
+          : a.kind === "alkane" ? `${a.amount} of alkane ${a.id}` : `${a.amount} ${a.rune}`),
         h("dt", "reserve"), h("dd", `${sat(link.reserve)}, the lock output's value`),
         link.vault ? [h("dt", "vault"), h("dd", link.vault)] : null,
         h("dt", "network"), h("dd", link.net)),
@@ -142,7 +144,7 @@ async function stepAsset(ctx) {
   const busy = log.add("busy", "asking the chain and the indexers …");
   try {
     const r = await locate({
-      network: ctx.link.net, link: ctx.link, wallet: w, chain: ctx.chain, xverse: ctx.xverse, unisat: ctx.unisat,
+      network: ctx.link.net, link: ctx.link, wallet: w, chain: ctx.chain, xverse: ctx.xverse, unisat: ctx.unisat, alkanes: ctx.alkanes,
       log: (s, t) => log.add(s, t),
     });
     busy.remove();
@@ -216,7 +218,7 @@ const ROLE = { lock: "the lock", "rune-change": "rest of the rune, back to you",
 
 function assetCount(located) {
   if (located.opts.kind === "btc") return 0;
-  return located.opts.kind === "inscription" ? 1 : located.opts.asset.utxos.length;
+  return ["inscription", "alkane"].includes(located.opts.kind) ? 1 : located.opts.asset.utxos.length;
 }
 
 async function stepSign(ctx, built, rate) {

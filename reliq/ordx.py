@@ -43,8 +43,12 @@ def parse_asset(text):
         if amount <= 0:
             raise Refusal("rune amount must be positive")
         return {"kind": "rune", "rune": rune_key(m.group(2)), "amount": str(amount)}
-    raise Refusal(f"--asset must be an inscription id (<txid>i<n>), AMOUNT:RUNE, or an amount of bitcoin "
-                  f"such as 50000sat, got {text!r}")
+    from .alkanes import parse_alkane
+    alk = parse_alkane(text)
+    if alk:
+        return alk
+    raise Refusal(f"--asset must be an inscription id (<txid>i<n>), AMOUNT:RUNE, AMOUNT@BLOCK:TX for an alkane, "
+                  f"or an amount of bitcoin such as 50000sat, got {text!r}")
 
 
 def asset_label(asset):
@@ -52,6 +56,8 @@ def asset_label(asset):
         return asset["id"]
     if asset["kind"] == "btc":
         return f"{asset['sats']}sat"
+    if asset["kind"] == "alkane":
+        return f"{asset['amount']}@{asset['id']}"
     return f"{asset['amount']}:{asset['rune']}"
 
 
@@ -136,6 +142,8 @@ class Ord:
             return any(i.get("inscription") == asset["id"] for i in self.wallet("inscriptions"))
         if asset["kind"] == "btc":
             return int(self.wallet("balance").get("cardinal") or 0) >= asset["sats"]
+        if asset["kind"] != "rune":
+            raise Refusal(f"ord's wallet does not hold {asset['kind']}s; deposit from your own wallet")
         bal = self.wallet("balance").get("runes") or {}
         have = {rune_key(k): Decimal(str(v)) for k, v in bal.items()}
         return have.get(asset["rune"], Decimal(0)) >= Decimal(asset["amount"])
@@ -146,6 +154,8 @@ class Ord:
 
     def send(self, asset, address, postage, fee_rate):
         """ord wallet send; returns the txid. The postage sets the lock output's value (the fee reserve)."""
+        if asset["kind"] == "alkane":
+            raise Refusal("ord's wallet does not know alkanes; deposit from your own wallet")
         if asset["kind"] == "btc":                 # plain bitcoin: the amount is the lock output's value
             r = self.wallet("send", "--fee-rate", f"{fee_rate:g}", address, f"{asset['sats']}sat")
         else:

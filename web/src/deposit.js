@@ -84,8 +84,9 @@ export const hopsLeft = (value, offset, rate) =>
 // ---------------------------------------------------------------- the builder
 //
 // opts = {
-//   network, lock, reserve, feeRate, kind: "inscription" | "rune",
+//   network, lock, reserve, feeRate, kind: "inscription" | "rune" | "alkane" | "btc",
 //   asset:  inscription: { utxo, offset, othersInUtxo: bool, runesInUtxo: bool }
+//           alkane:      { utxo } (holding exactly the alkanes to lock; every input's alkanes land in output 0)
 //           rune:        { runeId: "block:tx", amount: base units (string), utxos: [utxo + runeAmount, otherRunes] }
 //   payment: [utxo...], paymentAddress, ordinalsAddress,
 // }
@@ -114,6 +115,9 @@ export function buildDeposit(o) {
     }
     if (hopsLeft(reserve, a.offset, rate) < 1) throw new Error("at this offset the reserve cannot pay even one spend");
     assetInputs.push(a.utxo);
+  } else if (o.kind === "alkane") {
+    // the whole UTXO, no runestone: alkanes-rs settles every alkane of the inputs to output 0, the lock
+    assetInputs.push(o.asset.utxo);
   } else if (o.kind === "rune") {
     const a = o.asset;
     const [block, tx] = a.runeId.split(":").map((x) => BigInt(x));

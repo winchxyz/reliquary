@@ -1,7 +1,7 @@
 # Marketplace
 
 Status: built and tested on regtest (`reliq market`, the page's `#market` and `#buy`, Nostr). Inscriptions and
-runes (runes since 8 December 2026).
+runes (runes since 8 December 2026), alkanes (since 8 December 2026).
 Open on mainnet since 7 December 2026. The market fee is 1% of the price, at least 1,000 sat, to
 `bc1pv36szn00n502s0nn5d0zjfntgs367ph7pw2s6575yvlhsf273qlsnh7dan` (`FEE_ADDRESS` in `reliq/market.py` and `web/src/market.js`).
 
@@ -200,3 +200,12 @@ How it was checked:
    listing carries `kind=rune`, `rune`, `amount`, and `asset` = `AMOUNT:RUNE`; a listing without `kind` is an
    inscription. Tested on regtest: an offer from a Core wallet, and the buy page in Chromium with the page's own
    lock, the runes checked in the buyer's lock by ord afterwards.
+7. ~~Alkanes deals~~: the same layout again (8 December 2026). alkanes-rs (v3.0, protorune
+   `settle_unmatched_protocol_inputs`) sends every alkane of a transaction without a runestone to the first output
+   that is not `OP_RETURN`, on mainnet from block 972,000 and on regtest from genesis; the nonce output is not a
+   runestone, so it changes nothing. The runestone refusal covers protostones too (they live in a runestone). The
+   buyer's padding and payment inputs would also pour their alkanes into the new lock, so the page checks both with
+   UniSat's alkanes API and skips any that hold alkanes. An alkane listing carries `kind=alkane`, `alkane`
+   (`BLOCK:TX`), `amount` (base units) and `asset` = `AMOUNT@BLOCK:TX`. Tested on regtest against a real indexer
+   (rockshrew-mono with the alkanes wasm, minting DIESEL): `reliq market buy` and the buy page in Chromium, the
+   alkanes checked in the buyer's lock afterwards.

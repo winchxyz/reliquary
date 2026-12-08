@@ -4,6 +4,7 @@
 // and the seller's reliq checks the offer against the chain before its lock signs.
 import { addressType, finalizeSigned } from "./deposit.js";
 import { services, Chain, Xverse, toBaseUnits } from "./api.js";
+import { Alkanes, sheetIsExactly } from "./alkanes.js";
 import { WALLETS, walletError } from "./wallets.js";
 import {
   DEFAULT_RELAYS, FEE_ADDRESS, LISTING_KIND, PADDING_MAX, PADDING_MIN, SIGHASH_SINGLE, TOPIC,
@@ -30,7 +31,7 @@ function context(p) {
   const net = p.net || "mainnet";
   if (!["mainnet", "regtest"].includes(net)) throw new Error(`the market runs on mainnet; the link says ${net}`);
   const svc = services(net, p.api);
-  return { net, p, relays: relaysFor({ ...p, net }), chain: new Chain(svc), xverse: new Xverse(svc) };
+  return { net, p, relays: relaysFor({ ...p, net }), chain: new Chain(svc), xverse: new Xverse(svc), alkanes: new Alkanes(svc) };
 }
 
 // A picture of the inscription: Xverse's thumbnail (a plain image whatever the content type, so no inscription
@@ -45,7 +46,7 @@ function preview(ctx, id, big) {
   return box;
 }
 
-const assetFacts = (L) => [h("dt", L.kind === "rune" ? "runes" : "inscription"), h("dd", assetLabel(L))];
+const assetFacts = (L) => [h("dt", L.kind === "rune" ? "runes" : L.kind === "alkane" ? "alkane" : "inscription"), h("dd", assetLabel(L))];
 
 const keep = (p) => ["api", "relay"].filter((k) => p[k]).map((k) => `&${k}=${encodeURIComponent(p[k])}`).join("");
 
@@ -58,9 +59,26 @@ async function verifyListing(ctx, L) {
   const out = t.vout[Number(vout)];
   if (!out || out.value !== L.value || out.scriptpubkey_address !== L.lock) return { ok: false, why: "the lock's output differs from the listing" };
   if (L.kind === "rune") return verifyRunes(ctx, L, out);
+  if (L.kind === "alkane") return verifyAlkane(ctx, L, out);
   const i = await ctx.xverse.inscription(L.asset);
   if (i.unavailable) return { ok: true, out, note: `indexer unavailable (${i.unavailable}); reliq checks again` };
   if (!i.found || i.outpoint !== L.outpoint || i.offset !== L.offset) return { ok: false, why: "the indexer shows the inscription elsewhere" };
+  return { ok: true, out };
+}
+
+async function verifyAlkane(ctx, L, out) {
+  let sheet;
+  try {
+    const [txid, vout] = L.outpoint.split(":");
+    sheet = await ctx.alkanes.at(txid, Number(vout));
+  } catch (e) {
+    return { ok: false, why: `alkanes indexer unavailable (${e.message})` };
+  }
+  if (sheet[L.alkane] === undefined) return { ok: false, why: "the alkanes indexer shows no such alkane in the lock" };
+  if (!sheetIsExactly(sheet, L.alkane, L.amount)) {
+    if (sheet[L.alkane] !== BigInt(L.amount)) return { ok: false, why: "the alkanes indexer shows another amount in the lock" };
+    return { ok: true, out, note: "the lock holds other alkanes too; they move with these" };
+  }
   return { ok: true, out };
 }
 
@@ -95,7 +113,7 @@ export async function startMarket(p) {
   screen({
     title: "Market",
     body: [
-      h("p", "Inscriptions and runes for sale in PQSB locks. A purchase moves them straight from the seller's lock into a new lock of yours, in one transaction: the seller is paid in the same transaction, or nothing happens."),
+      h("p", "Inscriptions, runes and alkanes for sale in PQSB locks. A purchase moves them straight from the seller's lock into a new lock of yours, in one transaction: the seller is paid in the same transaction, or nothing happens."),
       FEE_ADDRESS[ctx.net] ? null : errorBox(`The market is not open on ${ctx.net} yet.`),
       log.el, list,
     ],
@@ -248,7 +266,8 @@ async function makeLock(ctx, pass1, pass2) {
     const plain = lockJson(lock, ctx.net);
     const lockEnc = await encryptLock(plain, pass1, vaultId, ctx.net);
     if (await decryptLock(lockEnc, pass1, vaultId, ctx.net) !== plain) throw new Error("the encrypted lock does not read back");
-    const asset = L.kind === "rune" ? { kind: "rune", rune: L.rune, amount: L.amount } : { kind: "inscription", id: L.asset };
+    const asset = L.kind === "rune" ? { kind: "rune", rune: L.rune, amount: L.amount }
+      : L.kind === "alkane" ? { kind: "alkane", id: L.alkane, amount: L.amount } : { kind: "inscription", id: L.asset };
     const meta = { asset, reserve: 0, level: 80, deposit: "deal",
       buy: { listing: L.id, price: L.price, lock: L.lock, outpoint: L.outpoint } };
     const file = vaultFile({ vaultId, network: ctx.net, address, level: 80, meta, lockEnc });
@@ -308,6 +327,17 @@ async function connect(ctx, id) {
 
 const clean = (u) => u.confirmed && !u.inscriptions.length && !u.runes.length;
 
+async function noAlkanes(ctx, u, log) {
+  try {
+    return !Object.keys(await ctx.alkanes.at(u.txid, u.vout)).length;
+  } catch (e) {
+    if (ctx.listing.kind === "alkane") throw new Error(`the alkanes indexer did not answer (${e.message}); try again`);
+    if (!ctx.alkanesWarned) log.add("warn", `alkanes indexer unavailable (${e.message}); your UTXOs were not checked for alkanes`);
+    ctx.alkanesWarned = true;
+    return true;
+  }
+}
+
 async function stepCoins(ctx) {
   const log = logView();
   const pay = ctx.wallet.payment;
@@ -318,14 +348,21 @@ async function stepCoins(ctx) {
     busy.remove();
     ctx.fees = fees;
     const usable = utxos.filter(clean).map((u) => ({ ...u, address: pay.address, publicKey: pay.publicKey }));
+    // a deal has no runestone: alkanes in any input land in your new lock. Keep them out of the deal.
     const pads = usable.filter((u) => u.value >= PADDING_MIN && u.value <= PADDING_MAX).sort((a, b) => a.value - b.value);
     if (!pads.length) return stepPrep(ctx, usable, log);
-    ctx.padding = pads[0];
+    // a deal has no runestone: alkanes in any input would land in your new lock. Keep them out of the deal.
     const L = ctx.listing;
+    const free = (u) => noAlkanes(ctx, u, log);
+    ctx.padding = null;
+    for (const u of pads) if (await free(u)) { ctx.padding = u; break; }
+    if (!ctx.padding) throw new Error("every small UTXO of yours holds alkanes; split off a clean one first");
     const need = L.price + marketFee(L.price) + 3000;
     const payc = usable.filter((u) => u !== ctx.padding && u.value >= need).sort((a, b) => a.value - b.value);
     if (!payc.length) throw new Error(`no single confirmed UTXO of at least about ${sat(need)} without inscriptions or runes. A deal takes one payment input: consolidate in your wallet first.`);
-    ctx.payment = payc[0];
+    ctx.payment = null;
+    for (const u of payc) if (await free(u)) { ctx.payment = u; break; }
+    if (!ctx.payment) throw new Error(`every UTXO of yours of at least ${sat(need)} holds alkanes; the deal would move them into your lock`);
     log.add("ok", `padding ${sat(ctx.padding.value)}, payment ${sat(ctx.payment.value)}`);
     setTimeout(() => stepReview(ctx), 500);
   } catch (e) {
@@ -376,7 +413,7 @@ function stepReview(ctx, rateIn) {
     row("in 0", [`${short(ctx.padding.txid)}:${ctx.padding.vout}`, h("span.t", "padding, yours")], sat(ctx.padding.value)),
     row("in 1", [L.outpoint.slice(0, 16) + "…", h("span.t", `the seller's lock, with ${assetWhat(L)}`)], sat(L.value)),
     row("in 2", [`${short(ctx.payment.txid)}:${ctx.payment.vout}`, h("span.t", "payment, yours")], sat(ctx.payment.value)),
-    row("out 0", [ctx.newLock, h("span.t", L.kind === "rune" ? `your new lock; ${assetWhat(L)} land here` : `your new lock; the inscription at offset ${built.landsAt}`)], sat(built.receive), "lock"),
+    row("out 0", [ctx.newLock, h("span.t", L.kind !== "inscription" ? `your new lock; ${assetWhat(L)} land here` : `your new lock; the inscription at offset ${built.landsAt}`)], sat(built.receive), "lock"),
     row("out 1", [L.payout, h("span.t", "the seller")], sat(L.price)),
     row("out 2", [ctx.wallet.payment.address, h("span.t", "your change")], sat(built.change)),
     row("out 3", [ctx.feeAddress, h("span.t", "market fee")], sat(built.fee)),

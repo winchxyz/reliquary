@@ -114,6 +114,7 @@ async function home() {
 function assetRow(a) {
   if (a?.kind === "rune") return [h("dt", "runes"), h("dd", `${a.amount} ${a.rune}`)];
   if (a?.kind === "btc") return [h("dt", "bitcoin"), h("dd", "plain bitcoin, the whole output")];
+  if (a?.kind === "alkane") return [h("dt", "alkane"), h("dd", `${a.amount} of ${a.id}`)];
   return [h("dt", "inscription"), h("dd", a?.id || "-")];
 }
 

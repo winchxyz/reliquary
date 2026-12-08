@@ -1,6 +1,7 @@
 // Find what the deposit spends: the asset's UTXO(s) and clean payment UTXOs, from the public indexers and the chain.
 // Returns the builder's options (without the fee rate) and the findings to show; throws Refusal when it should stop.
 import { runeKey, toBaseUnits, fromBaseUnits } from "./api.js";
+import { parseAlkane, sheetIsExactly } from "./alkanes.js";
 
 export class Refusal extends Error {}
 
@@ -15,7 +16,9 @@ export function parseAsset(text) {
   if (m) return { kind: "rune", amount: m[1], rune: runeKey(m[2]) };
   const b = BTC_RE.exec(t);
   if (b && Number(b[1]) > 0) return { kind: "btc", sats: Number(b[1]) };
-  throw new Refusal(`the link's asset is not an inscription id, AMOUNT:RUNE or an amount of bitcoin (${t})`);
+  const k = parseAlkane(t);
+  if (k) return k;
+  throw new Refusal(`the link's asset is not an inscription id, AMOUNT:RUNE, AMOUNT@BLOCK:TX (alkane) or an amount of bitcoin (${t})`);
 }
 
 // One line per check, for the screen: [state, text] with state "ok" | "warn" | "info".
@@ -30,7 +33,7 @@ class Findings {
   }
 }
 
-export async function locate({ network, link, wallet, chain, xverse, unisat, log }) {
+export async function locate({ network, link, wallet, chain, xverse, unisat, alkanes, log }) {
   const f = new Findings(log);
   const asset = parseAsset(link.asset);
   const lock = link.lock;
@@ -67,6 +70,33 @@ export async function locate({ network, link, wallet, chain, xverse, unisat, log
     opts.asset = {};
     summary = { label: `${asset.sats.toLocaleString("en-US")} sat of plain bitcoin` };
     f.add("ok", "plain bitcoin: the lock output holds the amount itself, and its fees come out of it");
+  } else if (asset.kind === "alkane") {
+    // one whole UTXO that holds exactly this alkane and amount, and no inscription or rune
+    const [ih, ch] = await Promise.all([alkanes.height(), chain.height()]);
+    // a block or two behind is fine: the UTXO it finds is checked unspent and confirmed against the chain below
+    if (ih < ch - 2) throw new Refusal(`the alkanes indexer is at block ${ih}, the chain at ${ch}; try again in a few minutes`);
+    const a = wallet.ordinals.address;
+    const mine = await alkanes.utxosOf(a, asset.id);
+    const fit = mine.filter((o) => sheetIsExactly(o.sheet, asset.id, asset.amount));
+    let pick = null;
+    for (const o of fit) {
+      const u = held[a].find((x) => x.txid === o.txid && x.vout === o.vout);
+      if (!u || !live(a, u) || !u.confirmed || u.inscriptions.length || u.runes.length) continue;
+      const again = await alkanes.at(o.txid, o.vout);           // the output itself, not just the address list
+      if (!sheetIsExactly(again, asset.id, asset.amount)) continue;
+      pick = u;
+      break;
+    }
+    if (!pick) {
+      const some = mine
+        .map((o) => `${o.sheet[asset.id]} in ${o.txid.slice(0, 12)}…:${o.vout}`);
+      throw new Refusal(`the wallet's ordinals address has no confirmed UTXO holding exactly ${asset.amount} of alkane ` +
+        `${asset.id} and nothing else` + (some.length ? ` (it holds ${some.join(", ")}). Split it to that amount in your alkanes wallet first.` : "."));
+    }
+    opts.asset = { utxo: asUtxo(a, pick) };
+    assetOutpoints.add(`${pick.txid}:${pick.vout}`);
+    summary = { label: `${asset.amount} of alkane ${asset.id}`, utxo: `${pick.txid}:${pick.vout}`, value: pick.value };
+    f.add("ok", `alkanes indexer: ${asset.amount} of ${asset.id} in ${pick.txid.slice(0, 12)}…:${pick.vout}, nothing else`);
   } else if (asset.kind === "inscription") {
     const votes = { xverse: await xverse.inscription(asset.id), unisat: await unisat.inscription(asset.id) };
     const found = Object.entries(votes).filter(([, v]) => v.found);
@@ -140,6 +170,15 @@ export async function locate({ network, link, wallet, chain, xverse, unisat, log
     .sort((x, y) => y.value - x.value)
     .map((u) => asUtxo(wallet.payment.address, u));
   if (!pay.length) throw new Refusal("the wallet's payment address has no confirmed bitcoin free of inscriptions and runes to pay with");
+  if (asset.kind === "alkane") {
+    // with no runestone every alkane in the inputs lands in the lock: pay only with outputs that hold none
+    const kept = [];
+    for (const u of pay.slice(0, 6)) {                     // largest first: the builder rarely needs more
+      if (!Object.keys(await alkanes.at(u.txid, u.vout)).length) kept.push(u);
+    }
+    if (!kept.length) throw new Refusal("the wallet's payment UTXOs hold alkanes; the lock would take them too");
+    pay.splice(0, pay.length, ...kept);
+  }
   opts.payment = pay;
   f.add("ok", `${pay.length} clean payment UTXO(s), ${pay.reduce((s, u) => s + u.value, 0).toLocaleString("en-US")} sat`);
 

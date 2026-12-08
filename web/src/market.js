@@ -64,8 +64,10 @@ export function signEvent(seckey, kind, tags, content, createdAt) {
 export const tag = (ev, name) => ev.tags.find((t) => t[0] === name && t.length > 1)?.[1];
 
 // What a listing sells, in words: "the inscription", or "100 SOMERUNE".
-export const assetWhat = (l) => (l.kind === "rune" ? `${l.amount} ${l.rune}` : "the inscription");
-export const assetLabel = (l) => (l.kind === "rune" ? `${l.amount} ${l.rune}` : l.asset);
+export const assetWhat = (l) => (l.kind === "rune" ? `${l.amount} ${l.rune}`
+  : l.kind === "alkane" ? `${l.amount} of alkane ${l.alkane}` : "the inscription");
+export const assetLabel = (l) => (l.kind === "rune" ? `${l.amount} ${l.rune}`
+  : l.kind === "alkane" ? `${l.amount} of ${l.alkane}` : l.asset);
 
 // A listing, read and checked for shape. Anything odd: null (the page shows only listings it can read).
 export function parseListing(ev) {
@@ -75,7 +77,7 @@ export function parseListing(ev) {
     id: ev.id, pubkey: ev.pubkey, createdAt: ev.created_at, network: tag(ev, "network"), status: tag(ev, "status"),
     lock: tag(ev, "d"), asset: tag(ev, "asset"), outpoint: tag(ev, "outpoint"), value: n("value"), offset: n("offset"),
     level: n("level"), price: n("price"), payout: tag(ev, "payout"), fee: n("fee"),
-    kind: tag(ev, "kind") || "inscription", rune: tag(ev, "rune"), amount: tag(ev, "amount"),
+    kind: tag(ev, "kind") || "inscription", rune: tag(ev, "rune"), amount: tag(ev, "amount"), alkane: tag(ev, "alkane"),
   };
   l.coordinate = `${LISTING_KIND}:${l.pubkey}:${l.lock}`;
   if (!/^[0-9a-f]{64}:\d+$/.test(l.outpoint || "")) return null;
@@ -84,6 +86,9 @@ export function parseListing(ev) {
   } else if (l.kind === "rune") {
     if (!/^[A-Z]{1,28}$/.test(l.rune || "") || !/^\d+(\.\d+)?$/.test(l.amount || "")) return null;
     if (l.asset !== `${l.amount}:${l.rune}` || l.offset !== 0) return null;
+  } else if (l.kind === "alkane") {
+    if (!/^\d+:\d+$/.test(l.alkane || "") || !/^[1-9]\d*$/.test(l.amount || "")) return null;
+    if (l.asset !== `${l.amount}@${l.alkane}` || l.offset !== 0) return null;
   } else return null;
   if (![l.value, l.offset, l.price].every(Number.isSafeInteger) || l.price < 1000 || l.offset >= l.value) return null;
   if (l.fee !== marketFee(l.price)) return null;

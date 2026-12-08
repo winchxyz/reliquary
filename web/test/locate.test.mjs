@@ -104,3 +104,45 @@ test("rune: picks UTXOs without inscriptions until the amount is covered", async
   assert.equal(r.opts.asset.amount, "7");
   assert.deepEqual(r.opts.asset.utxos.map((u) => u.txid), [T("2"), T("1")]);
 });
+
+// ---------------------------------------------------------------- alkanes
+test("alkane asset text", () => {
+  assert.deepEqual(parseAsset("1000@2:0"), { kind: "alkane", id: "2:0", amount: "1000" });
+  assert.throws(() => parseAsset("0@2:0"), Refusal);
+  assert.throws(() => parseAsset("1.5@2:0"), Refusal);
+});
+
+function alkWorld(utxos, sheets, { ih = 100, ch = 100 } = {}) {
+  const w = world({ utxos });
+  w.chain.height = async () => ch;
+  w.alkanes = {
+    height: async () => ih,
+    at: async (txid, vout) => sheets[`${txid}:${vout}`] || {},
+    utxosOf: async (a, id) => utxos.filter((u) => u.address === a && sheets[`${u.txid}:${u.vout}`]?.[id] !== undefined)
+      .map((u) => ({ txid: u.txid, vout: u.vout, value: u.value, sheet: sheets[`${u.txid}:${u.vout}`] })),
+  };
+  return w;
+}
+const alkLink = { ...link, asset: "1000@2:0" };
+const a1 = { txid: T("a"), vout: 0, value: 546, address: ORD, confirmed: true, inscriptions: [], runes: [] };
+
+test("alkane: the one UTXO holding exactly the amount and nothing else", async () => {
+  const a2 = { ...a1, txid: T("b") };                       // the right amount next to another alkane
+  const a3 = { ...a1, txid: T("e") };                       // more than the amount
+  const sheets = { [`${T("a")}:0`]: { "2:0": 1000n }, [`${T("b")}:0`]: { "2:0": 1000n, "2:9": 1n }, [`${T("e")}:0`]: { "2:0": 5000n } };
+  const r = await locate({ network: "mainnet", link: alkLink, wallet, ...alkWorld([a3, a2, a1, payUtxo], sheets) });
+  assert.equal(r.opts.kind, "alkane");
+  assert.equal(r.opts.asset.utxo.txid, T("a"));
+  assert.equal(r.opts.payment.length, 1);
+});
+
+test("alkane: no exact UTXO, a lagging indexer, or alkanes on the payment UTXO stop it", async () => {
+  const s = { [`${T("a")}:0`]: { "2:0": 999n } };
+  await assert.rejects(locate({ network: "mainnet", link: alkLink, wallet, ...alkWorld([a1, payUtxo], s) }), /exactly 1000.*holds 999/s);
+  const ok = { [`${T("a")}:0`]: { "2:0": 1000n } };
+  await assert.rejects(locate({ network: "mainnet", link: alkLink, wallet, ...alkWorld([a1, payUtxo], ok, { ih: 97 }) }), /indexer is at block 97/);
+  const insc = { ...a1, inscriptions: [{ id: IID, offset: 0 }] };
+  await assert.rejects(locate({ network: "mainnet", link: alkLink, wallet, ...alkWorld([insc, payUtxo], ok) }), /no confirmed UTXO/);
+  const dirtyPay = { ...ok, [`${T("d")}:2`]: { "2:7": 1n } };
+  await assert.rejects(locate({ network: "mainnet", link: alkLink, wallet, ...alkWorld([a1, payUtxo], dirtyPay) }), /payment UTXOs hold alkanes/);
+});

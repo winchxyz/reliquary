@@ -66,7 +66,7 @@ def cmd_sell(ctx, v, args, say, verify_asset_at):
     m = v.meta
     check_can_build_spend(m)
     if m["asset"]["kind"] not in market.SELLABLE:
-        raise Refusal(f"the market takes inscriptions and runes, not {m['asset']['kind']}")
+        raise Refusal(f"the market takes inscriptions, runes and alkanes, not {m['asset']['kind']}")
     if args.price is None or args.price < 1_000:
         raise Refusal("--price is required, in sats, at least 1,000")
     if not args.payout:
@@ -170,7 +170,7 @@ def cmd_accept(ctx, v, args, say, warn, broadcast_and_finish):
     pq.check_deals(ctx.network)
     say(f"\nsell {asset_label(m['asset'])} for {lst['price']:,} sat to {lst['payout']}")
     lands = (f"the inscription lands at offset {s['offset_after']:,}" if m["asset"]["kind"] == "inscription"
-             else "the runes land in its output 0")
+             else f"{asset_label(m['asset'])} lands in its output 0")
     say(f"  the buyer's new address  {s['buyer']}  ({lands})")
     say(f"  market fee {s['fee']:,} sat and miner fee {s['miner_fee']:,} sat ({s['rate']:.1f} sat/vB) paid by the buyer")
     say("The lock signs this deal and nothing else, ever. If the buyer spends their inputs before it confirms,")

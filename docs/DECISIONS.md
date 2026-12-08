@@ -41,6 +41,9 @@ Add a dated line when something is decided or reversed. Keep the reason.
 | 2026-12-08 | Runes sell in the same deal layout with no runestone | Without a runestone every rune goes to the first non-`OP_RETURN` output, the buyer's new lock; no second `OP_RETURN`, no PQSB change |
 | 2026-12-08 | Plain bitcoin vaults (`--asset 50000sat`): the amount is the lock output, fees come out of it; not sold on the market | Holders asked to protect plain bitcoin too; selling bitcoin for bitcoin is no trade |
 | 2026-12-08 | BRC-20 transfer inscriptions are refused at `reliq in` (content read from ord, or ord.xverse.app on mainnet) | Sending one to a lock is the transfer itself; the balance would sit at the lock's address, out of reach of a lock that signs once |
+| 2026-12-08 | No BRC-20 balances in locks | The balance sits at the address; anyone can inscribe transfers to the lock's address and split it into pieces a one-spend lock cannot all move. No keyless indexer to watch for it either |
+| 2026-12-08 | Alkanes as whole outputs (`AMOUNT@BLOCK:TX`), no protostone: one UTXO holding exactly the amount, spent with no runestone | alkanes-rs settles such a spend to output 0; no protostone code to get wrong, and the deal layout works unchanged. Splitting is the user's alkanes wallet's job |
+| 2026-12-08 | reliq reads alkanes from a metashrew indexer (`metashrew_view protorunesbyoutpoint`, default sandshrew); the page from UniSat's alkanes API | The public metashrew endpoints send no CORS header on POST, so a page cannot read them; UniSat runs the same metashrew and alkanes-rs versions and answers keyless with CORS |
 | 2026-12-07 | Market fee: 1% of the price (min 1,000 sat) to `bc1pv36szn00n502s0nn5d0zjfntgs367ph7pw2s6575yvlhsf273qlsnh7dan`; the market is open on mainnet | Winch gave the address; the size is the proposed default |
 
 ## Open

@@ -1,7 +1,7 @@
 # Reliquary
 
-Move Bitcoin inscriptions, runes and plain bitcoin into PQSB locks, and back out. Sell locked inscriptions and
-runes to each other, straight from lock to lock.
+Move Bitcoin inscriptions, runes, alkanes and plain bitcoin into PQSB locks, and back out. Sell locked
+inscriptions, runes and alkanes to each other, straight from lock to lock.
 
 **Page: [winchxyz.github.io/reliquary](https://winchxyz.github.io/reliquary/)** · deposit with UniSat or Xverse, check a lock.
 
@@ -18,7 +18,7 @@ A [PQSB](https://github.com/EspressoSystems/PQSB) lock is an ordinary P2WSH addr
 Reliquary handles the parts PQSB does not: which sat or rune balance is in the lock, how much fee reserve it needs, whether the asset survives the spend, where it is afterwards, and keeping the lock's secrets encrypted and backed up.
 
 ```
-reliq in   --asset <inscription id | AMOUNT:RUNE | 50000sat> [--reserve 10000] [--level 80]   # asset -> new lock
+reliq in   --asset <inscription id | AMOUNT:RUNE | AMOUNT@BLOCK:TX | 50000sat> [--reserve 10000] [--level 80]
 reliq out  <vault> --to <address | new-lock>                                        # lock -> address or next lock
 reliq list [--check]                                                                # what is where
 ```
@@ -41,7 +41,17 @@ reliq list [--check]                                                            
 - BRC-20 transfer inscriptions are refused. Sending one to a lock is itself the transfer: the balance would go to
   the lock's address and the inscription would be left empty, and a lock that signs once cannot send that balance
   on. Other BRC-20 inscriptions (deploy, mint, spent transfers) carry no balance and move like any inscription.
-- Alkanes are not supported.
+- Alkanes (`--asset 5000000000@2:0`: the amount in base units, then the alkane id) move as whole outputs, never
+  split: the deposit spends one UTXO that holds exactly that amount of that alkane and nothing else, with no
+  runestone, so alkanes-rs sends all of it to the first output, the lock (on mainnet from block 972,000). Split your
+  alkanes to the amount in your alkanes wallet first. ord's wallet does not know alkanes, so the deposit is always
+  from your own wallet (the page, or any wallet that spends that one UTXO to the lock with no `OP_RETURN`). reliq
+  reads a metashrew alkanes indexer (`alkanes_url`; default the public sandshrew endpoint), the page UniSat's
+  alkanes API.
+- BRC-20 balances are not supported, only BRC-20 inscriptions that carry none. A BRC-20 balance belongs to an
+  address, not to an output: anyone can inscribe transfer inscriptions to a lock's address (the indexers only check
+  who receives them) and split its balance into many pieces, while a lock signs one spend, so all but one would be
+  stranded.
 
 ## Install
 
@@ -106,13 +116,26 @@ PLAYWRIGHT_CORE=/path/to/playwright-core/index.mjs python3 -m unittest tests.tes
 RELIQ_LIVE=1 python3 -m unittest tests.test_public.Live -v              # read-only checks against the real services
 ```
 
+The alkanes tests need an alkanes indexer on the stand, else they are skipped: build
+[alkanes-rs](https://github.com/kungfuflex/alkanes-rs) v3.0.0-rc.4 with
+`cargo build --release --target wasm32-unknown-unknown --features regtest -p alkanes` and
+[metashrew](https://github.com/kungfuflex/metashrew) v9.1.0-rc.6's `rockshrew-mono` (both need `clang` and `protoc`;
+rockshrew also OpenSSL headers), run it from block 0:
+
+```
+rockshrew-mono --daemon-rpc-url http://127.0.0.1:<rpc port> --auth "$(cat <datadir>/regtest/.cookie)" --db-path <dir> --indexer alkanes.wasm --start-block 0 --host 127.0.0.1 --port 8790
+```
+
+and add `"alkanes_url": "http://127.0.0.1:8790"` to the stand config's `regtest` section. The tests mint DIESEL
+(`tests/alkanes_stand.py`).
+
 ## The page
 
-`web/` holds the source, `site/` the built page that GitHub Pages serves. `npm --prefix web run build` rebuilds it. The page talks only to your wallet, mempool.space, Xverse and UniSat; it never sees the lock's secrets.
+`web/` holds the source, `site/` the built page that GitHub Pages serves. `npm --prefix web run build` rebuilds it. The page talks only to your wallet, mempool.space, Xverse and UniSat (inscriptions, runes and alkanes); it never sees the lock's secrets.
 
 ## The market
 
-Locked inscriptions can be sold peer to peer: the inscription moves from the seller's lock straight into a new lock
+Locked inscriptions, runes and alkanes can be sold peer to peer: the asset moves from the seller's lock straight into a new lock
 of the buyer's in one transaction that also pays the seller. Listings and offers sit on public Nostr relays; there is
 no server. `reliq market sell / offers / accept / unlist / buy`, and the page's `#market` and `#buy`. It needs the
 winchxyz fork of PQSB (`pqsb_market_home`). The market fee is 1% of the price, at least 1,000 sat, paid by the buyer. See [`docs/MARKETPLACE.md`](docs/MARKETPLACE.md).

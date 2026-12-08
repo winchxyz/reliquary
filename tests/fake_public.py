@@ -3,7 +3,9 @@
 Serves, in the shapes the real services return (checked against them on 4 December 2026):
   /esplora/...   mempool.space / Esplora: block-height/0, blocks/tip/height, v1/fees/recommended,
                  address/<a>/utxo, tx/<id>, tx/<id>/hex, tx/<id>/outspend/<n>, POST tx
-  /unisat/...    UniSat open API: v1/indexer/inscription/info/<id>, v1/indexer/runes/utxo/<txid>/<vout>/balance
+  /unisat/...    UniSat open API: v1/indexer/inscription/info/<id>, v1/indexer/runes/utxo/<txid>/<vout>/balance,
+                 alkanes: v1/indexer/alkanes/status, v1/indexer/alkanes/utxo/<txid>/<vout>/balance,
+                 v1/indexer/address/<a>/alkanes/<id>/utxo (from the stand's metashrew indexer, cfg alkanes_url)
   /xverse/...    Xverse API: v1/ordinals/inscriptions/<id>, v2/address/<a>/ordinal-utxo, v1/runes/<NAME>
   /wallet/...    not a public service: a stand-in for a browser wallet (sign a PSBT with the stand's ord wallet)
 Only for tests. Start with FakePublic(cfg).start() -> base URL.
@@ -15,12 +17,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from reliq.btc import Node, NodeError
 from reliq.ordx import Ord
+from reliq.alkanes import Alkanes
 
 
 class FakePublic:
     def __init__(self, cfg):
         self.node = Node(cfg)
         self.ord = Ord(cfg)
+        self.alk = Alkanes(cfg, "regtest") if cfg.get("alkanes_url") else None
         self.server = None
         self.down = set()             # names of services to answer 503 (to test failures)
         self.scan_lock = threading.Lock()
@@ -180,6 +184,28 @@ class FakePublic:
             data = [{"rune": k.replace("•", ""), "spacedRune": k, "amount": str(v["amount"]),
                      "divisibility": v.get("divisibility", 0), "symbol": v.get("symbol")} for k, v in r.items()]
             return 200, {"code": 0, "data": data}, "application/json"
+        if self.alk and p.startswith("/v1/indexer/") and "/alkanes" in p:
+            return self.unisat_alkanes(p)
+        return 404, "not found", "text/plain"
+
+    def unisat_alkanes(self, p):
+        ok = lambda data: (200, {"code": 0, "msg": "ok", "data": data}, "application/json")  # noqa: E731
+        listed = lambda sheet: [{"alkaneid": k, "amount": str(v), "type": "token"} for k, v in sheet.items()]  # noqa: E731
+        if p == "/v1/indexer/alkanes/status":
+            return ok({"bestHeight": self.alk.height()})
+        m = re.fullmatch(r"/v1/indexer/alkanes/utxo/([0-9a-f]{64})/(\d+)/balance", p)
+        if m:
+            return ok(listed(self.alk.at(f"{m.group(1)}:{m.group(2)}")))
+        m = re.fullmatch(r"/v1/indexer/address/([a-z0-9]+)/alkanes/(\d+:\d+)/utxo\?start=(\d+)&limit=(\d+)", p)
+        if m:
+            found = []
+            for u in self._address_utxos(m.group(1)):
+                sheet = self.alk.at(f"{u['txid']}:{u['vout']}")
+                if m.group(2) in sheet:
+                    found.append({"address": m.group(1), "satoshi": u["value"], "txid": u["txid"], "vout": u["vout"],
+                                  "alkanes": listed(sheet)})
+            start, limit = int(m.group(3)), int(m.group(4))
+            return ok({"total": len(found), "start": start, "utxo": found[start:start + limit]})
         return 404, "not found", "text/plain"
 
     def xverse(self, p):

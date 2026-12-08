@@ -94,3 +94,13 @@ test("rune deposit: edict to the lock, pointer to the rune change", () => {
     asset: { runeId: "840000:3", amount: "5000", utxos: [{ txid: TXID, vout: 2, value: 546, address: TR, runeAmount: "1000" }] },
   })), /less than/);
 });
+
+test("alkane deposit: the asset UTXO first, the lock output 0, no runestone", () => {
+  const utxo = { txid: "ab".repeat(32), vout: 4, value: 546, address: TR, publicKey: "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798" };
+  const r = buildDeposit(base({ kind: "alkane", asset: { utxo } }));
+  assert.equal(r.inputs[0].txid, "ab".repeat(32));
+  assert.equal(r.inputs[0].vout, 4);
+  assert.equal(r.outputs[0].address, LOCK);
+  assert.equal(r.runestone, null);
+  assert.ok(r.outputs.every((o) => !o.opReturn));
+});

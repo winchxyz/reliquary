@@ -15,6 +15,7 @@ from .checks import (MAINNET_WARNING, Refusal, check_address_unused, check_asset
                      check_destination_not_a_used_lock, check_fee_rate, check_level, check_lock_file_unspent,
                      check_network, check_reserve, check_resume_matches, check_spend_tx, extra_utxos, hops_left,
                      spend_fee)
+from .alkanes import Alkanes, wait_alkanes
 from .brc20 import check_not_brc20_transfer
 from .indexer import make_indexer, wait_inscription, wait_runes
 from .ordx import Ord, asset_label, parse_asset
@@ -177,6 +178,10 @@ def verify_asset_at(ctx, asset, outpoint, address, expect_offset=None):
         raise Refusal(f"{outpoint} does not pay {address}")
     if asset["kind"] == "btc":
         return 0
+    if asset["kind"] == "alkane":
+        wait_alkanes(Alkanes(ctx.cfg, ctx.network), ctx.chain.height(), outpoint, asset["id"], asset["amount"],
+                     ctx.index_timeout, note)
+        return 0
     wait_runes(ctx.idx, outpoint, asset["rune"], asset["amount"], ctx.index_timeout, note)
     return 0
 
@@ -201,6 +206,9 @@ def cmd_in(args, home):
         reserve = asset["sats"]
     elif asset["kind"] == "inscription":
         check_not_brc20_transfer(ctx.cfg, ctx.network, asset["id"], warn)
+    elif asset["kind"] == "alkane":
+        Alkanes(ctx.cfg, ctx.network).height()   # the indexer answers before a lock is made
+        ctx.cfg["deposit"] = "external"          # ord's wallet does not know alkanes: the deposit is the page's
     est = ctx.chain.estimate_rate()
     rate = pick_rate(args.fee_rate, est, args.allow_slow, ctx.network)
     check_reserve(reserve, max(rate, est or 0))
@@ -218,6 +226,8 @@ def cmd_in(args, home):
 
 def resume_in(ctx, v, args):
     state = v.meta["state"]
+    if v.meta.get("deposit") in ("external", "ord-wallet"):
+        ctx.cfg["deposit"] = v.meta["deposit"]       # the way the vault was made (an alkane's is always external)
     if state == "created":
         raise Refusal(f"vault {v.id} never got a verified lock; it holds nothing. Start a new one with reliq in.")
     if state == "backed-up":
@@ -601,7 +611,8 @@ def build_parser():
         sp.add_argument("--level", type=int, default=None, help=f"PQSB level of a new lock (default {DEFAULT_LEVEL})")
 
     a = sub.add_parser("in", help="make a lock and move an asset into it")
-    a.add_argument("--asset", help="inscription id, AMOUNT:RUNE, or plain bitcoin such as 50000sat")
+    a.add_argument("--asset", help="inscription id, AMOUNT:RUNE, AMOUNT@BLOCK:TX (an alkane, base units), "
+                                   "or plain bitcoin such as 50000sat")
     a.add_argument("--reserve", type=int, default=None,
                    help=f"the lock output's value in sat (default {DEFAULT_RESERVE:,}; not for plain bitcoin)")
     a.add_argument("--network", default="regtest", choices=("regtest", "signet", "testnet", "mainnet"))

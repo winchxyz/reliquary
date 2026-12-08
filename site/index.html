@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Reliquary: inscriptions and runes into PQSB locks</title>
+<title>Reliquary: inscriptions, runes and alkanes into PQSB locks</title>
 <meta name="description" content="Move a Bitcoin inscription or rune into a PQSB lock (a P2WSH address spent with a hash-based one-time signature) and back out. Your machine holds the lock; your wallet makes the deposit.">
 <meta property="og:title" content="Reliquary">
 <meta property="og:description" content="Inscriptions and runes into PQSB locks, and back out.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='4' y='2' width='8' height='12' fill='%23f7931a'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=37de2d188b">
+<link rel="stylesheet" href="style.css?v=e723a4627d">
 </head>
 <body>
 <div class="wrap">
@@ -25,7 +25,7 @@
 
 <section id="landing">
   <h1>Put an inscription or a rune into a PQSB lock. Take it out when you want.</h1>
-  <p class="lede">A PQSB lock is an ordinary Bitcoin address that can only be spent with a hash-based one-time signature, so no public key is on chain while your asset waits in it. Reliquary moves inscriptions and runes in and out without losing the sat or the balance.</p>
+  <p class="lede">A PQSB lock is an ordinary Bitcoin address that can only be spent with a hash-based one-time signature, so no public key is on chain while your asset waits in it. Reliquary moves inscriptions, runes, alkanes and plain bitcoin in and out without losing the sat or the balance.</p>
 
   <div class="term">
     <div class="bar"><span>reliq</span><span>mainnet, 7 Dec 2026, deposit made on this page with UniSat</span></div>
@@ -88,7 +88,7 @@ git clone https://github.com/winchxyz/reliquary &amp;&amp; cd reliquary
 pip install .
 
 <span class="c"># 3. in: makes the lock, then prints the link to the deposit page</span>
-reliq in --asset &lt;inscription id | AMOUNT:RUNE&gt; --network mainnet --mainnet-i-understand
+reliq in --asset &lt;inscription id | AMOUNT:RUNE | AMOUNT@BLOCK:TX | 50000sat&gt; --network mainnet --mainnet-i-understand
 
 <span class="c"># 4. out: to your wallet, or into a new lock</span>
 reliq out &lt;vault&gt; --to &lt;bc1q… | bc1p… | new-lock&gt; --mainnet-i-understand
@@ -119,6 +119,6 @@ reliq list --check</pre>
   Apache-2.0 · <a href="https://github.com/winchxyz/reliquary">github.com/winchxyz/reliquary</a> · this page talks only to your wallet, mempool.space, Xverse, UniSat and, for the market, public Nostr relays
 </footer>
 </div>
-<script src="app.js?v=37de2d188b"></script>
+<script src="app.js?v=e723a4627d"></script>
 </body>
 </html>

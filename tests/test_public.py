@@ -22,6 +22,7 @@ from reliq import config
 from reliq.btc import Node
 from reliq.ordx import Ord
 from reliq.tx import parse
+from tests.alkanes_stand import AlkanesCase
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STAND = os.environ.get("RELIQ_TEST_STAND", os.path.join(ROOT, "tests", "stand.json"))
@@ -34,7 +35,7 @@ def _read(path, binary=False):
 
 
 @unittest.skipUnless(os.path.exists(STAND), f"no regtest stand config at {STAND}")
-class Public(unittest.TestCase):
+class Public(AlkanesCase, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from tests.fake_public import FakePublic

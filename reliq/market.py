@@ -64,12 +64,14 @@ def lock_coordinate(seller_pub, lock_address):
 
 
 # ---------------------------------------------------------------- listings
-SELLABLE = ("inscription", "rune")
+SELLABLE = ("inscription", "rune", "alkane")
 
 
 def asset_title(asset):
     if asset["kind"] == "inscription":
         return f"Inscription {asset['id']}"
+    if asset["kind"] == "alkane":
+        return f"{asset['amount']} of alkane {asset['id']}"
     return f"{asset['amount']} {asset['rune']}"
 
 
@@ -79,6 +81,9 @@ def asset_tags(asset):
         return [["kind", "inscription"], ["asset", asset["id"]]]
     if asset["kind"] == "rune":
         return [["kind", "rune"], ["asset", f"{asset['amount']}:{asset['rune']}"], ["rune", asset["rune"]],
+                ["amount", asset["amount"]]]
+    if asset["kind"] == "alkane":
+        return [["kind", "alkane"], ["asset", f"{asset['amount']}@{asset['id']}"], ["alkane", asset["id"]],
                 ["amount", asset["amount"]]]
     raise Refusal(f"the market does not take {asset['kind']} vaults (selling bitcoin for bitcoin is no trade)")
 
@@ -98,13 +103,19 @@ def asset_of_listing(get):
         if asset["kind"] != "rune" or get("asset") != f"{asset['amount']}:{asset['rune']}":
             raise Refusal("the listing's rune tags disagree")
         return asset
+    if kind == "alkane":
+        from .alkanes import parse_alkane
+        asset = parse_alkane(f"{get('amount')}@{get('alkane')}")
+        if not asset or get("asset") != f"{asset['amount']}@{asset['id']}":
+            raise Refusal("the listing's alkane tags disagree")
+        return asset
     raise Refusal(f"the listing sells a {kind}, which this reliq does not know")
 
 
 def listing_tags(network, meta, price, payout, status="active"):
     asset = meta["asset"]
     if asset["kind"] not in SELLABLE:
-        raise Refusal(f"the market takes inscriptions and runes, not {asset['kind']}")
+        raise Refusal(f"the market takes inscriptions, runes and alkanes, not {asset['kind']}")
     return [["d", meta["address"]], ["t", TOPIC], ["network", network], ["status", status],
             ["title", asset_title(asset)], *asset_tags(asset), ["outpoint", meta["outpoint"]],
             ["value", str(meta["value"])], ["offset", str(meta.get("offset") or 0)],
@@ -155,8 +166,8 @@ def check_deal(tx, *, network, meta, price, payout, fee_addr, prevout_of, unspen
     if tx.outputs[3][1] != spk_of(fee_addr) or tx.outputs[3][0] < fee: no(f"output 3 does not pay the market fee, {fee:,} sat")
     for k in (0, 2):
         if tx.outputs[k][1][:1] == b"\x6a": no(f"output {k} is an OP_RETURN")
-    # No runestone anywhere (OP_RETURN OP_13): without one, every rune in the inputs goes to output 0, the buyer's
-    # new lock. A runestone could send the lock's runes elsewhere, a malformed one would burn them.
+    # No runestone anywhere (OP_RETURN OP_13): without one, every rune and every alkane in the inputs goes to
+    # output 0, the buyer's new lock. A runestone or protostone could send them elsewhere.
     for k, (_, script) in enumerate(tx.outputs):
         if script[:2] == b"\x6a\x5d": no(f"output {k} is a runestone")
 

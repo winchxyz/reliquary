@@ -327,7 +327,7 @@ class TestMarketConstants(unittest.TestCase):
     def test_listing_tags_round_trip(self):
         from reliq.ordx import parse_asset
         meta = {"address": "bcrt1qlock", "outpoint": "aa" * 32 + ":0", "value": 10_000, "offset": 0, "level": 80}
-        for asset in (parse_asset("bb" * 32 + "i3"), parse_asset("100:SOME•RUNE")):
+        for asset in (parse_asset("bb" * 32 + "i3"), parse_asset("100:SOME•RUNE"), parse_asset("1000@2:0")):
             tags = market.listing_tags("regtest", dict(meta, asset=asset), 20_000, "bcrt1qpayout")
             t = {x[0]: x[1] for x in tags}
             self.assertEqual(market.asset_of_listing(t.get), asset)
@@ -345,6 +345,64 @@ class TestMarketConstants(unittest.TestCase):
         # the config cannot change it off regtest
         self.assertEqual(market.fee_address({"network": "mainnet", "market_fee_address": "bc1q..."}),
                          market.FEE_ADDRESS["mainnet"])
+
+
+class TestAlkanes(unittest.TestCase):
+    # a real answer: sandshrew protorunesbyoutpoint for ba095c...db6db:1 on 7 December 2026, which UniSat's alkanes
+    # API also gave as 400000000000 of 2:0 (4000 DIESEL)
+    REAL = bytes.fromhex(
+        "0a270a250a1a0a060a0208021200120644494553454c18012a0644494553454c12070880c0ee8ed20b12240a20dbb6fd9d7a87f5f36d71"
+        "72516210f429b979b59960e7d081603c87d4ea5c09ba10011a270a2251209aebd0072ae09f1ab5359d3939e74e370937aa02d29aa1b3ad"
+        "4d2e1ab312496210a2042002")
+
+    def test_parse_a_real_answer(self):
+        from reliq.alkanes import parse_balances
+        self.assertEqual(parse_balances(self.REAL), {"2:0": 400_000_000_000})
+
+    def test_parse_alkane(self):
+        from reliq.alkanes import parse_alkane
+        self.assertEqual(parse_alkane("1000@2:0"), {"kind": "alkane", "id": "2:0", "amount": "1000"})
+        self.assertEqual(parse_alkane("007@02:05"), {"kind": "alkane", "id": "2:5", "amount": "7"})
+        self.assertIsNone(parse_alkane("1000:2:0"))
+        self.assertIsNone(parse_alkane("1.5@2:0"))
+        with self.assertRaises(Refusal):
+            parse_alkane("0@2:0")
+
+    def test_outpoint_request_reverses_the_txid(self):
+        from reliq.alkanes import outpoint_request
+        req = outpoint_request("00" * 31 + "ff", 3)
+        self.assertEqual(req.hex(), "0a20ff" + "00" * 31 + "1003" + "1a020801")
+
+    def test_parse_balances(self):
+        from reliq.alkanes import parse_balances, _ld, _key, _varint
+        def u128(n):
+            return _key(1, 0) + _varint(n & (2**64 - 1)) + (_key(2, 0) + _varint(n >> 64) if n >> 64 else b"")
+        def item(block, tx, amount):
+            rid = _ld(1, u128(block)) + _ld(2, u128(tx))
+            return _ld(1, _ld(1, _ld(1, rid)) + _ld(2, u128(amount)))
+        buf = _ld(1, item(2, 0, 400_000_000_000) + item(2, 77623, 2**70 + 5))
+        self.assertEqual(parse_balances(buf), {"2:0": 400_000_000_000, "2:77623": 2**70 + 5})
+        self.assertEqual(parse_balances(b""), {})
+        with self.assertRaises(Refusal):
+            parse_balances(buf[:-3])
+
+    def test_wait_alkanes(self):
+        from reliq.alkanes import wait_alkanes, AlkanesError
+        class Idx:
+            def __init__(self, h, sheet):
+                self.h, self.sheet = h, sheet
+            def height(self):
+                return self.h
+            def at(self, _):
+                return self.sheet
+        said = []
+        self.assertEqual(wait_alkanes(Idx(10, {"2:0": 5}), 10, "x:0", "2:0", "5", 1, said.append), {"2:0": 5})
+        with self.assertRaises(AlkanesError):
+            wait_alkanes(Idx(10, {"2:0": 4}), 10, "x:0", "2:0", "5", 1, said.append)
+        wait_alkanes(Idx(10, {"2:0": 5, "2:9": 1}), 10, "x:0", "2:0", "5", 1, said.append)
+        self.assertIn("2:9", said[-1])
+        with self.assertRaises(AlkanesError):
+            wait_alkanes(Idx(9, {}), 10, "x:0", "2:0", "5", 0, said.append, poll=0)
 
 
 class TestSecpNostr(unittest.TestCase):
