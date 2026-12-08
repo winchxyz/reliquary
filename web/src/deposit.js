@@ -246,8 +246,15 @@ export function checkSigned(psbtBase64OrHex, expected, network) {
 // Finalize what the wallet left unfinalized and return the raw transaction.
 export function finalizeSigned(tx) {
   for (let i = 0; i < tx.inputsLength; i++) {
+    // A wallet may hand back an input with an empty finalScriptWitness or finalScriptSig (Xverse does for nested
+    // segwit): not final. Drop the empty field and finalize from the partial signature.
+    if (tx.inputStatus(i) === "finalized") continue;
     const x = tx.getInput(i);
-    if (!x.finalScriptWitness && !x.finalScriptSig) tx.finalizeIdx(i);
+    const clear = {};
+    if (x.finalScriptWitness && !x.finalScriptWitness.length) clear.finalScriptWitness = undefined;
+    if (x.finalScriptSig && !x.finalScriptSig.length) clear.finalScriptSig = undefined;
+    if (Object.keys(clear).length) tx.updateInput(i, clear, true);
+    tx.finalizeIdx(i);
   }
   return { hex: hex.encode(tx.extract()), txid: tx.id };
 }
