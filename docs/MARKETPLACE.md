@@ -2,8 +2,15 @@
 
 Status: built and tested on regtest (`reliq market`, the page's `#market` and `#buy`, Nostr). Inscriptions only.
 Open on mainnet since 7 December 2026. The market fee is 1% of the price, at least 1,000 sat, to
-`bc1pv36szn00n502s0nn5d0zjfntgs367ph7pw2s6575yvlhsf273qlsnh7dan` (`FEE_ADDRESS` in `reliq/market.py` and `web/src/market.js`). Not yet checked: that
-UniSat and Xverse sign `SIGHASH_SINGLE` on mainnet.
+`bc1pv36szn00n502s0nn5d0zjfntgs367ph7pw2s6575yvlhsf273qlsnh7dan` (`FEE_ADDRESS` in `reliq/market.py` and `web/src/market.js`).
+
+First mainnet deal, 8 December 2026: inscription `c871…b450i524` sold for 1,000 sat from a level-80 lock into a
+new level-80 lock, deal `9164a278bdf1de6d31629cd6fc56b047f9324a77a9d6b9311985724dd2c41aad` (block 979,228,
+1,416 sat at 1 sat/vB, 1,390 vB). The buyer paid from Xverse's nested segwit (`3…`) payment address: Xverse signs
+`SIGHASH_SINGLE` on mainnet. Not yet checked: UniSat. Found on the way: the fork needs its consensus verifier built
+(`verifier/`, `cargo build --release`) to sign a mainnet deal, now checked at `market sell`; Xverse hands back
+nested segwit inputs with an empty final field, which the page now finalizes; when the buyer and seller share one
+`$RELIQ_HOME`, `market buy` holds its lock, so stop it (Ctrl-C) before `market accept`.
 
 Goal: holders trade locked inscriptions and runes with each other. The asset goes from the seller's lock straight
 into the buyer's new lock in one transaction. We hold nothing and run no server. Our fee is one output of that

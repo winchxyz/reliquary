@@ -87,12 +87,19 @@ class Pqsb:
         return raw, m[0], checks
 
 
-    def check_deals(self):
-        """Refuse unless this PQSB has the fork's `p2wsh sign-deal`."""
+    def check_deals(self, network=None):
+        """Refuse unless this PQSB has the fork's `p2wsh sign-deal` and, on mainnet, a working consensus verifier
+        (PQSB refuses to sign a mainnet deal without one: better to learn it at `market sell` than at `accept`)."""
         code, out, err = self._run(["p2wsh", "sign-deal", "--help"])
         if code != 0 or "--input" not in out:
             raise PqsbError("this PQSB cannot sign deals: the market needs the winchxyz fork of PQSB (branch market). "
                             "Set pqsb_market_home in config.json to its implementation-app folder.")
+        if network == "mainnet":
+            r = subprocess.run([self.python, "-c", "from qsb2.check import require_verifier; require_verifier()"],
+                               cwd=self.home, capture_output=True, text=True, env=self._env(), timeout=60)
+            if r.returncode != 0:
+                raise PqsbError(f"the PQSB at {self.home} has no working consensus verifier, and PQSB signs no "
+                                "mainnet deal without one: build it with cargo build --release in its verifier/ folder")
 
     def sign_deal(self, lock_path, deal_path, index, amount, funding_path):
         """The lock's signature in a deal (fork: p2wsh sign-deal). Returns (raw hex, txid, checks dict)."""

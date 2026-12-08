@@ -79,7 +79,7 @@ def cmd_sell(ctx, v, args, say, verify_asset_at):
     if args.payout in {x.meta.get("address") for x in ctx.home.vaults()}:
         raise Refusal("--payout is one of your lock addresses; pay the price to an ordinary address")
     market.fee_address(ctx.cfg)                  # refuses where the market has no fee address yet
-    Pqsb(ctx.cfg, market=True).check_deals()     # the seller must be able to sign a deal later
+    Pqsb(ctx.cfg, market=True).check_deals(ctx.network)  # the seller must be able to sign a deal later
     lock_still_holds(ctx, v, verify_asset_at)
     key = nostr.load_key(ctx.home.path)
     tags = market.listing_tags(ctx.network, m, args.price, args.payout)
@@ -156,7 +156,7 @@ def cmd_accept(ctx, v, args, say, warn, broadcast_and_finish):
     from .cli import verify_asset_at
     lock_still_holds(ctx, v, verify_asset_at)
     pq = Pqsb(ctx.cfg, market=True)
-    pq.check_deals()
+    pq.check_deals(ctx.network)
     say(f"\nsell {asset_label(m['asset'])} for {lst['price']:,} sat to {lst['payout']}")
     say(f"  the buyer's new address  {s['buyer']}  (the inscription lands at offset {s['offset_after']:,})")
     say(f"  market fee {s['fee']:,} sat and miner fee {s['miner_fee']:,} sat ({s['rate']:.1f} sat/vB) paid by the buyer")
