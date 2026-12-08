@@ -1,0 +1,16 @@
+{
+  "name": "reliquary-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Reliquary desktop: a window over reliq for selling, accepting offers, moving out and importing vaults",
+  "license": "Apache-2.0",
+  "scripts": {
+    "sync": "node sync-ui.mjs",
+    "dev": "npm run sync && tauri dev",
+    "build": "npm run sync && tauri build",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

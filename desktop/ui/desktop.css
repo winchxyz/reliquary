@@ -1,0 +1,21 @@
+/* The desktop app: the site's stylesheet (site.css, copied by sync-ui.mjs) plus these few rules. */
+#app { display: block; }
+.screen { padding-top: 40px; }
+.vaults { margin-top: 8px; }
+.vault { display: grid; grid-template-columns: 96px 1fr; gap: 20px; border-top: 1px solid var(--line); padding: 20px 0; }
+.vault .thumb { width: 96px; height: 96px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: #000; }
+.vault .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.vault dl.kv { margin: 0 0 6px; grid-template-columns: 110px 1fr; }
+.vault .actions { margin: 10px 0 0; }
+.fields { display: grid; gap: 10px; max-width: 460px; margin: 16px 0; }
+.fields label { font: 12.5px var(--mono); color: var(--faint); }
+.fields input { font: 14px var(--mono); padding: 10px 12px; background: transparent; color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; }
+.fields input:focus { outline: none; border-color: var(--dim); }
+.out { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 18px 0;
+  font: 12.5px/1.75 var(--mono); color: var(--dim); white-space: pre-wrap; word-break: break-all; max-height: 46vh; overflow: auto; }
+.out .err { color: var(--text); }
+.out .err::before { content: "✗ "; color: var(--accent); }
+.empty { color: var(--dim); }
+.offer { border-top: 1px solid var(--line); padding: 14px 0; }
+.offer.bad { color: var(--dim); }
